@@ -30,3 +30,30 @@ test('a provider cannot issue the reported Bengali receipt or an English equival
   assert.notEqual(result.reply,reply);assert.match(result.reply,/CONFIRM/);assert.equal(result.patch,null);
  }
 });
+
+const contactBundle='Name Demo Buyer\nজিমেইল buyer@example.com\n০১৭০০০০০০০০\nচাঁদপুর বাস স্টেশন';
+const emptyAnswer=JSON.stringify({reply:'Please provide details',order:null});
+test('mixed-language multiline contact bundle is recovered when model returns null',()=>{
+ const result=parseOrderAnswer(emptyAnswer,[product],[contactBundle],{details:{product_id:product.id,quantity:1},texts:[contactBundle]});
+ assert.deepEqual(result.patch,{name:'Demo Buyer',phone:'01700000000',email:'buyer@example.com',address:'চাঁদপুর বাস স্টেশন'});
+});
+test('missing contacts can be recovered after an explicit already-supplied message',()=>{
+ const texts=['দিলাম তো',contactBundle];
+ const result=parseOrderAnswer(emptyAnswer,[product],texts,{details:{product_id:product.id,name:'Current Buyer'},texts});
+ assert.deepEqual(result.patch,{phone:'01700000000',email:'buyer@example.com',address:'চাঁদপুর বাস স্টেশন'});
+});
+test('ordinary inquiries do not recover historical contacts or override stored contact values',()=>{
+ const texts=['What is the delivery fee?',contactBundle];
+ const answer=JSON.stringify({reply:'Ask staff',order:{name:'Demo Buyer',email:'buyer@example.com'}});
+ assert.equal(parseOrderAnswer(answer,[product],texts,{details:{name:'Current Buyer',email:'current@example.com'},texts}).patch,null);
+ assert.equal(parseOrderAnswer(emptyAnswer,[product],texts,{details:{},texts}).patch,null);
+ assert.equal(parseOrderAnswer(emptyAnswer,[product],[contactBundle]).patch,null);
+});
+test('independent contact turns and corrections use only the latest explicit value',()=>{
+ const text='Phone: +880 1812-345678';
+ const result=parseOrderAnswer(emptyAnswer,[product],[text,contactBundle],{details:{phone:'01700000000'},texts:[text,contactBundle]});
+ assert.deepEqual(result.patch,{phone:'01812345678'});
+ const email='Email: NEW@example.com';
+ assert.deepEqual(parseOrderAnswer(emptyAnswer,[product],[email],{details:{},texts:[email]}).patch,{email:'new@example.com'});
+ assert.equal(parseOrderAnswer(emptyAnswer,[product],['Phone: 01200000000'],{details:{},texts:['Phone: 01200000000']}).patch,null);
+});
