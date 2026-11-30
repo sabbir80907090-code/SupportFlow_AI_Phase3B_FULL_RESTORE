@@ -7,9 +7,10 @@ function compile(path,bindings,returnValue){
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  return new Function(...Object.keys(bindings),js+';return '+returnValue)(...Object.values(bindings));
 }
+const agents=compile('../lib/support-agents.ts',{},'{supportAgentInstruction}');
 const usage=compile('../lib/support-ai-usage.ts',{},'{providerTokenUsage}');
 const context=compile('../lib/support-product-context.ts',{},'{selectCatalog,catalogFacts,validCatalogImagePath,providerHistory}');
-const orderContext=compile('../lib/support-order-intake.ts',{},'{orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback}');
+const orderContext=compile('../lib/support-order-intake.ts',{},'{extractOrderContacts,orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback}');
 for(const scenario of ['normal','broken','repeat purchase','repeat acknowledgement'])test(scenario+' '+(scenario==='broken'?'malformed model JSON still queues a safe reply without creating an order: ':'')+'engine scopes catalog, downloads private image, falls back to text on unsupported vision and queues one reply',async()=>{
  const broken=scenario==='broken';
  const repeat=scenario.startsWith('repeat');
@@ -21,7 +22,7 @@ for(const scenario of ['normal','broken','repeat purchase','repeat acknowledgeme
   const q={like(){return q},select(){return q},eq(field,value){filters.push({table,field,value});return q},order(){return q},limit(){return q},single:async()=>({data:data[table]}),maybeSingle:async()=>({data:table==='support_messages'?{id:'inbound'}:data[table]}),insert:async(payload)=>({error:null}),upsert:async(payload)=>{outbox.push(payload);return {}},then(resolve){return Promise.resolve({data:data[table]}).then(resolve)}};return q;
  }};
  const request=async(url,options)=>{const body=JSON.parse(options.body);requests.push(body);if(!repeat&&requests.length===1)return new Response('{}',{status:400});return new Response(JSON.stringify({candidates:[{content:{parts:[{text:broken?'{broken':JSON.stringify({reply:'Laptop price is BDT 1234. Please confirm colour with staff.',order:null})}]}}]}),{status:200});};
- const run=compile('../lib/support-ai-engine.ts',{...context,...orderContext,...usage,adminDb:()=>db,decryptChannelCredential:()=> 'test-key',fetch:request,process:{env:{NEXT_PUBLIC_SUPABASE_URL:'https://example.com',SUPABASE_SERVICE_ROLE_KEY:'test'}},Buffer},'processSupportAiJob');
+ const run=compile('../lib/support-ai-engine.ts',{...context,...orderContext,...usage,...agents,adminDb:()=>db,decryptChannelCredential:()=> 'test-key',fetch:request,process:{env:{NEXT_PUBLIC_SUPABASE_URL:'https://example.com',SUPABASE_SERVICE_ROLE_KEY:'test'}},Buffer},'processSupportAiJob');
  assert.equal(await run('job'),'queued');if(repeat){assert.equal(outbox.length,1);if(scenario==='repeat acknowledgement'){assert.equal(requests.length,0);assert.equal(outbox[0].p_patch,null)}else{assert.ok(requests.length>0);assert.ok(!JSON.stringify(requests).includes('old-contact@example.com'));assert.deepEqual(outbox[0].p_patch,{})}return}if(broken){assert.equal(outbox[0].p_patch,null);assert.match(outbox[0].p_reply,/could not process/)}
  assert.equal(requests[0].generationConfig.responseMimeType,'application/json');assert.deepEqual(requests[0].generationConfig.responseSchema.required,['reply','order']);assert.equal(downloads,1);assert.equal(outbox.length,1);assert.equal(outbox[0].business_id,tenant);
  assert.equal(filters.some(x=>x.table==='business_products'&&x.field==='business_id'&&x.value===tenant),true);

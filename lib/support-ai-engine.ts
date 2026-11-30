@@ -1,3 +1,4 @@
+import {supportAgentInstruction} from '@/lib/support-agents';
 import {extractOrderContacts,orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback} from '@/lib/support-order-intake';
 import {catalogFacts,selectCatalog,validCatalogImagePath,providerHistory,type CatalogImage} from '@/lib/support-product-context';
 import {adminDb} from '@/lib/telegram-server';
@@ -85,7 +86,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
      try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{lastError='credential_invalid';continue}
      for(const withImages of (images.length?[true,false]:[false])){
      const requestImages=withImages?images:[];
-     const requestInstruction=finalInstruction+(withImages?'':'\nNo catalog photos are attached to this request. Do not claim to have inspected a photo or confirm visual details.');
+     const requestInstruction=finalInstruction+'\n'+supportAgentInstruction(latestText,activeDraft)+(withImages?'':'\nNo catalog photos are attached to this request. Do not claim to have inspected a photo or confirm visual details.');
      try{
        let response:Response;
        if(stored.provider==='gemini'){
