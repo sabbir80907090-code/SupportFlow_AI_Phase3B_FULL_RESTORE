@@ -7,24 +7,7 @@ export const agentInstructions:Record<AgentRole,string>={
  payment:'Use only verified business payment and delivery policies. Never invent fees, payment destinations or payment status. Do not ask for passwords, PINs or OTPs.',
  complaint:'Acknowledge the issue and respond to the latest concern. Do not repeat a generic script. Ask only for necessary details and offer human help when resolution requires staff. Never claim a refund, cancellation or escalation happened without server evidence.'
 };
-const patterns:Record<Exclude<AgentRole,'support'>,RegExp>={
- complaint:/অভিযোগ|সমস্যা|ভুল|বললাম|দিয়েছি তো|দিয়েছি তো|বারবার|refund|complaint|broken|not working|already told|wrong|damaged|রিফান্ড|ফেরত/iu,
- payment:/পেমেন্ট|টাকা পাঠা|বিকাশ|নগদ|ক্যাশ অন|ডেলিভারি চার্জ|অগ্রিম|payment|cash on delivery|delivery (?:fee|charge)|bkash|nagad|advance payment/iu,
- order:/অর্ডার|কিনতে চাই|নিতে চাই|কনফার্ম|বাতিল|confirm|confrim|cancel|order|want to buy|place an order/iu,
- sales:/সাজেশন|সাজেস্ট|বাজেট|কোনটা ভালো|কোনটি ভালো|recommend|suggest|budget|which is better|compare|তুলনা/iu,
- product:/দাম|মূল্য|স্টক|ছবি|সাইজ|ভ্যারিয়েন্ট|ভ্যারিয়েন্ট|স্পেসিফিকেশন|price|stock|available|specification|warranty|variant|photo|size|ওয়ারেন্টি/iu
-};
-/** Advisory routing only: never authorizes writes or prevents other intents being answered. */
-export function selectSupportAgents(latestText:string,activeDraft:boolean):AgentRole[]{
- const text=latestText.normalize('NFKC').slice(0,4000);
- const roles:AgentRole[]=[];
- for(const role of ['complaint','payment','order','sales','product'] as const){
-  if(patterns[role].test(text))roles.push(role);
- }
- if(activeDraft&&!roles.includes('order'))roles.push('order');
- return roles.length?roles:['support'];
-}
-export function supportAgentInstruction(latestText:string,activeDraft:boolean):string{
- const roles=selectSupportAgents(latestText,activeDraft);
- return 'Supervisor routing (advisory, not authorization): '+roles.join(', ')+'. Respond to all actual customer intents, even if routing missed one. Do not disclose internal roles. Preserve the global safety rules, business facts and required JSON envelope. Do not treat quoted or negated text as confirmation. '+roles.map(role=>agentInstructions[role]).join('\n');
+/** The model chooses the relevant skills from context, not keywords. */
+export function supportAgentInstruction(_latestText:string,activeDraft:boolean):string{
+ return 'Choose the relevant skills yourself from the conversation and business prompt. Routing is advisory, not authorization. Follow the business prompt for conversational tone, language and workflow preferences, subject to factual and security constraints. Preserve the required JSON envelope. Never treat ambiguous or negated text as consent. '+(activeDraft?'An active order draft exists; use it without repeating known details. ':'')+Object.values(agentInstructions).join('\n');
 }
