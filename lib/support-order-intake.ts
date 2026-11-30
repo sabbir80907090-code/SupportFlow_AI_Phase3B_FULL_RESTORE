@@ -36,7 +36,7 @@ export function parseOrderAnswer(answer:string,products:CatalogProduct[],custome
   : reply;
  return {reply:safeReply,patch:Object.keys(patch).length?patch:null};
 }
-export function isOrderControl(text:string){return /^(confirm|confirm order|yes|হ্যাঁ|কনফার্ম|অর্ডার কনফার্ম|নিশ্চিত|ঠিক আছে|cancel|বাতিল|new order|নতুন অর্ডার)[.!।\s]*$/i.test(text.trim());}
+export function isOrderControl(text:string){return /^(confirm|confrim|confirm order|confrim order|yes|হ্যাঁ|কনফার্ম|অর্ডার কনফার্ম|নিশ্চিত|ঠিক আছে|cancel|বাতিল|new order|নতুন অর্ডার)[.!।\s]*$/i.test(text.trim());}
 
 /** Gemini's constrained JSON output: ordinary chat and order extraction share one envelope. */
 export const orderResponseSchema={type:'OBJECT',properties:{reply:{type:'STRING'},order:{type:'OBJECT',nullable:true,properties:{product_id:{type:'STRING'},quantity:{type:'INTEGER'},name:{type:'STRING'},phone:{type:'STRING'},email:{type:'STRING'},address:{type:'STRING'},variant:{type:'STRING'}}}},required:['reply','order']};

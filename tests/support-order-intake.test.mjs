@@ -41,3 +41,8 @@ test('extracts explicit partial contacts, rejects invalid phone and does not gue
  assert.deepEqual(extractOrderContacts('017123\nএই পণ্যটি নিতে চাই'),{});
  assert.deepEqual(extractOrderContacts('Name Rahim\nrahim@example.com\n01712345678\nঅর্ডার কনফার্ম'),{name:'Rahim',email:'rahim@example.com',phone:'01712345678'});
 });
+
+test('accepts explicit confirmation typo but never ambiguous follow-up or negation',()=>{
+ for(const s of ['Confrim','CONFRIM ORDER','confirm','কনফার্ম'])assert.equal(isOrderControl(s),true);
+ for(const s of ['বললাম ত','বললাম তো','do not confrim','confrim but change address'])assert.equal(isOrderControl(s),false);
+});
