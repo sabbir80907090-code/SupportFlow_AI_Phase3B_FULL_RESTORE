@@ -31,7 +31,7 @@ begin
  control:=lower(regexp_replace(trim(m.text),'[.!।[:space:]]+$','','g'));
  select * into d from public.support_order_drafts where business_id=j.business_id and conversation_id=c.id for update;
  if d.updated_at<now()-interval '24 hours' and d.order_id is null then delete from public.support_order_drafts where conversation_id=c.id; d:=null; end if;
- confirms:=control in ('confirm','confirm order','yes','হ্যাঁ','কনফার্ম','অর্ডার কনফার্ম','নিশ্চিত','ঠিক আছে');
+ confirms:=control in ('confirm','confrim','confirm order','confrim order','yes','হ্যাঁ','কনফার্ম','অর্ডার কনফার্ম','নিশ্চিত','ঠিক আছে');
  -- A new intake starts with empty details. Historical orders are independent rows.
  if d.order_id is not null and p_patch is not null and not confirms and control not in ('cancel','বাতিল','new order','নতুন অর্ডার') then
   d:=null;
@@ -75,7 +75,7 @@ begin
     reply:=case when bn then 'আপনার অর্ডার #'||o.order_number||' জমা হয়েছে। পণ্যের মোট মূল্য: '||p.currency||' '||subtotal||'। ডেলিভারি চার্জ আলাদা। দোকানের অনুমোদন বাকি (pending); পেমেন্ট বা স্টক সংরক্ষণ নিশ্চিত করা হয়নি।' else 'Order #'||o.order_number||' submitted. Product subtotal: '||p.currency||' '||subtotal||'. Delivery charge is separate. Pending shop approval; payment and stock reservation are not confirmed.' end;
    else
     summary_id:=gen_random_uuid();
-    reply:=case when bn then 'অর্ডারের সারাংশ:' else 'Order summary:' end||E'\n'||p.name||' × '||qty||coalesce(' | '||(details->>'variant'),'')||E'\n'||p.currency||' '||subtotal||case when bn then ' (ডেলিভারি চার্জ আলাদা)' else ' (delivery charge separate)' end||E'\n'||(details->>'name')||E'\n'||(details->>'phone')||E'\n'||(details->>'email')||E'\n'||(details->>'address')||E'\n'||case when bn then 'তথ্য সঠিক হলে CONFIRM লিখুন। পরিবর্তন থাকলে লিখে জানান। বাতিল করতে CANCEL লিখুন। দোকানের অনুমোদন বাকি থাকবে।' else 'Reply CONFIRM if correct, send corrections, or CANCEL. The order will require shop approval.' end;
+    reply:=case when bn then 'অর্ডারের সারাংশ:' else 'Order summary:' end||E'\n'||p.name||' × '||qty||case when nullif(trim(details->>'variant'),'') is not null and strpos(lower(p.name),lower(trim(details->>'variant')))=0 then ' | '||trim(details->>'variant') else '' end||E'\n'||p.currency||' '||subtotal||case when bn then ' (ডেলিভারি চার্জ আলাদা)' else ' (delivery charge separate)' end||E'\n'||(details->>'name')||E'\n'||(details->>'phone')||E'\n'||(details->>'email')||E'\n'||(details->>'address')||E'\n'||case when bn then 'তথ্য সঠিক হলে CONFIRM লিখুন। পরিবর্তন থাকলে লিখে জানান। বাতিল করতে CANCEL লিখুন। দোকানের অনুমোদন বাকি থাকবে।' else 'Reply CONFIRM if correct, send corrections, or CANCEL. The order will require shop approval.' end;
    end if;
   end if;
   insert into public.support_order_drafts(business_id,conversation_id,details,summary,summary_outbox_id,order_id)
