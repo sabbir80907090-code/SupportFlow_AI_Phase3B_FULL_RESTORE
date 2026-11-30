@@ -30,3 +30,14 @@ test('a provider cannot issue the reported Bengali receipt or an English equival
   assert.notEqual(result.reply,reply);assert.match(result.reply,/CONFIRM/);assert.equal(result.patch,null);
  }
 });
+
+test('extracts mixed Bengali English multiline contact block without model fields',()=>{
+ const {extractOrderContacts}=module.exports;
+ assert.deepEqual(extractOrderContacts('Name Rahim\nজিমেইল rahim@example.com\n০১৭১২৩৪৫৬৭৮\nচাঁদপুর বাস স্টেশন'),{name:'Rahim',email:'rahim@example.com',phone:'01712345678',address:'চাঁদপুর বাস স্টেশন'});
+});
+test('extracts explicit partial contacts, rejects invalid phone and does not guess address from unrelated text',()=>{
+ const {extractOrderContacts}=module.exports;
+ assert.deepEqual(extractOrderContacts('নাম: রহিম\nফোন: +8801712345678\nঠিকানা: ঢাকা মিরপুর ১০'),{name:'রহিম',phone:'01712345678',address:'ঢাকা মিরপুর ১০'});
+ assert.deepEqual(extractOrderContacts('017123\nএই পণ্যটি নিতে চাই'),{});
+ assert.deepEqual(extractOrderContacts('Name Rahim\nrahim@example.com\n01712345678\nঅর্ডার কনফার্ম'),{name:'Rahim',email:'rahim@example.com',phone:'01712345678'});
+});

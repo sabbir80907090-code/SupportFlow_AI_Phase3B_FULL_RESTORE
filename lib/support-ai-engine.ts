@@ -1,4 +1,4 @@
-import {orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback} from '@/lib/support-order-intake';
+import {extractOrderContacts,orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback} from '@/lib/support-order-intake';
 import {catalogFacts,selectCatalog,validCatalogImagePath,providerHistory,type CatalogImage} from '@/lib/support-product-context';
 import {adminDb} from '@/lib/telegram-server';
 import {decryptChannelCredential} from '@/lib/support-channel-credentials';
@@ -73,9 +73,14 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
    const control=isOrderControl(String(inbound[0]?.text??''))&&Boolean(orderDraft||/^(new order|নতুন অর্ডার)[.!।\s]*$/i.test(String(inbound[0]?.text??'').trim()));
    let answer=control?JSON.stringify({reply:/[ঀ-৿]/.test(inbound.map(m=>m.text).join(' '))?'অর্ডার নিতে পণ্যের নাম, পরিমাণ, আপনার নাম, ফোন, Gmail/ইমেইল ও সম্পূর্ণ ঠিকানা দিন।':'Please specify the product, quantity, name, phone, Gmail/email and full delivery address to place an order.',order:null}):'';
    const latestText=String(inbound[0]?.text??'').trim();
+   // Only collect contacts for an existing, unsubmitted and unexpired order draft.
+   const activeDraft=Boolean(orderDraft&&!orderDraft.order_id&&Date.now()-Date.parse(orderDraft.updated_at)<24*60*60*1000);
+   const contacts=activeDraft&&!control?extractOrderContacts(latestText):{};
+   const completeContactBlock=Boolean(contacts.name&&contacts.phone&&contacts.email&&contacts.address);
+   if(completeContactBlock)answer=JSON.stringify({reply:'Order details received.',order:null});
    const purchaseIntent=/কিনতে চাই|নিতে চাই|অর্ডার করতে চাই|\b(?:want to (?:buy|order)|place (?:a|another) order)\b/i;
    let lastError='provider_unavailable';
-   for(const stored of (control?[]:storedKeys)){
+   for(const stored of (control||completeContactBlock?[]:storedKeys)){
      let apiKey:string;
      try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{lastError='credential_invalid';continue}
      for(const withImages of (images.length?[true,false]:[false])){
@@ -116,6 +121,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
      errorCode='response_format_fallback';
      answer=JSON.stringify({reply:safeOrderFormatFallback(String(inbound[0]?.text??''),/[ঀ-৿]/.test(inbound.map(m=>m.text).join(' '))),order:null});
    }
+   if(!answer&&Object.keys(contacts).length)answer=JSON.stringify({reply:'Order details received.',order:null});
    if(!answer)throw Error(lastError);
    const {data:latest,error:le}=await db.from('support_messages').select('id')
      .eq('business_id',job.business_id).eq('conversation_id',job.conversation_id)
@@ -128,7 +134,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
    const parsed=parseOrderAnswer(answer,products??[],inbound.map(m=>String(m.text)));
    const {data:orderResult,error:oe}=await db.rpc('reply_with_chat_order',{
      p_job_id:job.id,p_claim_token:job.claim_token,p_reply:parsed.reply,
-     p_patch:parsed.patch ?? (orderDraft?.order_id && !control && purchaseIntent.test(latestText) ? {} : null)
+     p_patch:Object.keys(contacts).length ? {...(parsed.patch??{}),...contacts} : parsed.patch ?? (orderDraft?.order_id && !control && purchaseIntent.test(latestText) ? {} : null)
    });
    if(oe)throw Error('order_reply_enqueue_failed');
    if(orderResult!=='queued'){finalState='skipped';return 'skipped';}
