@@ -77,11 +77,11 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
    // Only collect contacts for an existing, unsubmitted and unexpired order draft.
    const activeDraft=Boolean(orderDraft&&!orderDraft.order_id&&Date.now()-Date.parse(orderDraft.updated_at)<24*60*60*1000);
    const contacts=activeDraft&&!control?extractOrderContacts(latestText):{};
-   const completeContactBlock=Boolean(contacts.name&&contacts.phone&&contacts.email&&contacts.address);
-   if(completeContactBlock)answer=JSON.stringify({reply:'Order details received.',order:null});
+
+   
    const purchaseIntent=/কিনতে চাই|নিতে চাই|অর্ডার করতে চাই|\b(?:want to (?:buy|order)|place (?:a|another) order)\b/i;
    let lastError='provider_unavailable';
-   for(const stored of (control||completeContactBlock?[]:storedKeys)){
+   for(const stored of (control?[]:storedKeys)){
      let apiKey:string;
      try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{lastError='credential_invalid';continue}
      for(const withImages of (images.length?[true,false]:[false])){
@@ -135,7 +135,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
    const parsed=parseOrderAnswer(answer,products??[],inbound.map(m=>String(m.text)));
    const {data:orderResult,error:oe}=await db.rpc('reply_with_chat_order',{
      p_job_id:job.id,p_claim_token:job.claim_token,p_reply:parsed.reply,
-     p_patch:Object.keys(contacts).length ? {...(parsed.patch??{}),...contacts} : parsed.patch ?? (orderDraft?.order_id && !control && purchaseIntent.test(latestText) ? {} : null)
+     p_patch:Object.keys(contacts).length ? {...contacts,...(parsed.patch??{})} : parsed.patch ?? (orderDraft?.order_id && !control && purchaseIntent.test(latestText) ? {} : null)
    });
    if(oe)throw Error('order_reply_enqueue_failed');
    if(orderResult!=='queued'){finalState='skipped';return 'skipped';}
