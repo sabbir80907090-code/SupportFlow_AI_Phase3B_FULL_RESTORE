@@ -27,8 +27,8 @@ export function SupportAiSettings({businessId,canEdit}:{businessId:string;canEdi
   </summary>
   <div className="mt-5 border-t border-line pt-4">
    <p className="text-sm text-subtle">The AI will still follow your product and knowledge safety rules. Leave this empty to use the default instructions.</p>
-   <label htmlFor="business-ai-prompt" className="mt-4 block text-sm font-semibold text-ink">Instructions for your AI assistant</label>
-   <textarea id="business-ai-prompt" rows={6} maxLength={8000} disabled={!canEdit||loading||promptSaving} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Example: Reply in the customer's language. Keep replies friendly and short. Ask a human for help when unsure." className="mt-2 w-full resize-y rounded-xl border border-line bg-canvas p-3 text-sm text-ink outline-none focus:border-brand disabled:opacity-60"/>
+   <label htmlFor="business-ai-prompt" className="mt-4 block text-sm font-semibold text-ink">AI conversation prompt</label>
+   <textarea id="business-ai-prompt" rows={6} maxLength={8000} disabled={!canEdit||loading||promptSaving} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe how your AI should speak, understand customer intent, recommend products, collect order details and handle complaints. Bengali, English or Banglish are supported. Prices, stock and order submission remain server-validated." className="mt-2 w-full resize-y rounded-xl border border-line bg-canvas p-3 text-sm text-ink outline-none focus:border-brand disabled:opacity-60"/>
    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
     <span className="text-xs text-subtle">{prompt.length}/8000 characters</span>
     <div className="flex flex-wrap gap-2">

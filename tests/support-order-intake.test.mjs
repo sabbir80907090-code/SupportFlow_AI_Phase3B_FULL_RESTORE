@@ -41,3 +41,8 @@ test('extracts explicit partial contacts, rejects invalid phone and does not gue
  assert.deepEqual(extractOrderContacts('017123\nএই পণ্যটি নিতে চাই'),{});
  assert.deepEqual(extractOrderContacts('Name Rahim\nrahim@example.com\n01712345678\nঅর্ডার কনফার্ম'),{name:'Rahim',email:'rahim@example.com',phone:'01712345678'});
 });
+
+test('AI can extract arbitrary Bengali labels and multiline address with grounded evidence',()=>{
+ const result=parseOrderAnswer(JSON.stringify({reply:'ধন্যবাদ',order:{name:'Rahim',phone:'01712345678',email:'rahim@example.com',address:'চাঁদপুর বাস স্টেশন'}}),[],['Name: Rahim\nজিমেইল: rahim@example.com\nনাম্বার: 01712345678\nএড্রেস: চাঁদপুর\nবাস স্টেশন']);
+ assert.deepEqual(result.patch,{name:'Rahim',address:'চাঁদপুর বাস স্টেশন',email:'rahim@example.com',phone:'01712345678'});
+});
