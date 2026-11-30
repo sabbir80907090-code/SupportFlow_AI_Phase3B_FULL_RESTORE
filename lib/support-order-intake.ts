@@ -56,11 +56,11 @@ export function extractOrderContacts(text:string):Record<string,string>{
  for(const line of lines){
   const name=line.match(/^(?:name|full name|customer name|নাম|আপনার নাম)\s*[:：-]?\s+(.+)$/iu)??line.match(/^(?:name|full name|customer name|নাম|আপনার নাম)\s*[:：]\s*(.+)$/iu);
   if(name){const v=name[1].trim();if(v.length>=2&&v.length<=160&&/^[\p{L}\p{M} .'-]+$/u.test(v))patch.name=v;continue;}
-  const address=line.match(/^(?:address|delivery address|ঠিকানা|সম্পূর্ণ ঠিকানা|ডেলিভারি ঠিকানা)\s*[:：-]?\s+(.+)$/iu)??line.match(/^(?:address|delivery address|ঠিকানা|সম্পূর্ণ ঠিকানা|ডেলিভারি ঠিকানা)\s*[:：]\s*(.+)$/iu);
+  const address=line.match(/^(?:address|delivery address|ঠিকানা|সম্পূর্ণ ঠিকানা|ডেলিভারি ঠিকানা|এড্রেস|এড্ড্রেস|অ্যাড্রেস|এড্রেসস)\s*[:：-]?\s+(.+)$/iu)??line.match(/^(?:address|delivery address|ঠিকানা|সম্পূর্ণ ঠিকানা|ডেলিভারি ঠিকানা|এড্রেস|এড্ড্রেস|অ্যাড্রেস|এড্রেসস)\s*[:：]\s*(.+)$/iu);
   if(address){const v=address[1].trim();if(v.length>=8&&v.length<=1000)patch.address=v;continue;}
   const email=line.match(/^(?:(?:gmail|email|e-mail|জিমেইল|ইমেইল|ই-মেইল)\s*[:：-]?\s*)?([a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9.-]+\.[a-z]{2,})$/iu);
   if(email){if(email[1].length<=254)patch.email=email[1].toLowerCase();continue;}
-  const phone=normalizeOrderText(line).match(/^(?:(?:phone|mobile|mobile number|ফোন|মোবাইল|মোবাইল নম্বর|ফোন নম্বর)\s*[:：-]?\s*)?(\+?[\d ()-]+)$/iu);
+  const phone=normalizeOrderText(line).match(/^(?:(?:phone|mobile|mobile number|number|ফোন|মোবাইল|মোবাইল নম্বর|ফোন নম্বর|নম্বর|নাম্বার|নাম্বার নম্বর|মোবাইল নাম্বার|ফোন নাম্বার)\s*[:：-]?\s*)?(\+?[\d ()-]+)$/iu);
   if(phone){let v=phone[1].replace(/[\s()+-]/g,'');if(v.startsWith('880'))v=v.slice(2);if(/^01[3-9]\d{8}$/.test(v))patch.phone=v;continue;}
   remaining.push(line);
  }
