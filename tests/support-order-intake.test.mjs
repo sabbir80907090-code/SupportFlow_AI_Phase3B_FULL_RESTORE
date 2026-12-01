@@ -46,3 +46,10 @@ test('AI can extract arbitrary Bengali labels and multiline address with grounde
  const result=parseOrderAnswer(JSON.stringify({reply:'ধন্যবাদ',order:{name:'Rahim',phone:'01712345678',email:'rahim@example.com',address:'চাঁদপুর বাস স্টেশন'}}),[],['Name: Rahim\nজিমেইল: rahim@example.com\nনাম্বার: 01712345678\nএড্রেস: চাঁদপুর\nবাস স্টেশন']);
  assert.deepEqual(result.patch,{name:'Rahim',address:'চাঁদপুর বাস স্টেশন',email:'rahim@example.com',phone:'01712345678'});
 });
+
+test('recovers exact reported Bengali label spelling when AI omits contact fields',()=>{
+ const {extractOrderContacts}=module.exports;
+ const message='Name : Rahim\nজিমেইল :\nrahim@example.com\nনাম্বার : 01712345678\nএড্ড্রেস : চাঁদপুর বাস স্টেশন';
+ assert.deepEqual(extractOrderContacts(message),{name:'Rahim',email:'rahim@example.com',phone:'01712345678',address:'চাঁদপুর বাস স্টেশন'});
+ assert.deepEqual(extractOrderContacts('নাম্বার : 123\nএড্ড্রেস : ঢাকা'),{});
+});
