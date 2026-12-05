@@ -8,6 +8,12 @@ Production repair: 2026-10-25. Supabase Edge ingress now enqueues AI jobs. Supab
 - GET /api/internal/supportflow-readiness: authenticated read-only preflight; does not send a message.
 - Both processing and delivery are OFF unless SUPPORTFLOW_NEW_AI_ENABLED=true and SUPPORTFLOW_NEW_DELIVERY_ENABLED=true respectively.
 
+## Per-business AI settings migration
+
+Production already records migration `20261023172340` (`support_ai_settings_per_business`). The [tracked SQL](../supabase/migrations/20261023172340_support_ai_settings_per_business.sql) reconstructs the verified live table for fresh databases, including the prompt constraint and corrected RLS predicates that bind membership to the settings row's business. Do not replay it on production or on another database where that version or table already exists. Reconcile any other environment's schema and migration history before using it.
+
+On a fresh Supabase database, first apply [`database/supportflow_core.sql`](../database/supportflow_core.sql) to create `businesses` and `business_members`. Apply the settings migration before [`database/website_chat.sql`](../database/website_chat.sql), [`database/support_chat_orders.sql`](../database/support_chat_orders.sql), and the repeat-chat-order migration. Those consumers also need the unified inbox and AI jobs schema, and chat orders need the product catalog. The prerequisite scripts under `database/` require explicit application outside the `supabase/migrations/` sequence.
+
 ## Scheduled invocation
 Apply database/supportflow_scheduler.sql for the central Supabase pg_cron scheduler. It checks queues every 10 seconds and invokes workers only when work exists. Generation and delivery are separate ticks, so replies typically take up to roughly 20 seconds of scheduler waiting plus provider time.
 
