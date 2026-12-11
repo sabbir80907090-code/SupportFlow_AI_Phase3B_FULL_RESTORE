@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "docs/track-support-ai-settings-migration": false
+    }
+  }
+}
