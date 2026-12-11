@@ -1,7 +1,7 @@
 begin;
 -- All rows, messages, orders and queued replies in this test roll back.
 do $$
-declare b uuid; c uuid; c2 uuid; product uuid; foreign_product uuid; mid uuid; job uuid; token uuid; result text; draft jsonb; order_no text; n integer; ack uuid;
+declare b uuid; c uuid; c2 uuid; product uuid; foreign_product uuid; mid uuid; job uuid; token uuid; result text; draft jsonb; order_no text; n integer; ack uuid; before_reply jsonb;
 begin
  select id into b from public.businesses limit 1;
  if b is null then raise exception 'Test requires an existing business'; end if;
@@ -25,6 +25,25 @@ begin
  perform public.reply_with_chat_order(job,token,'Confirm',null);
  if exists(select 1 from public.support_order_drafts where conversation_id=c and order_id is not null) then raise exception 'Undelivered confirmation accepted'; end if;
  update public.support_outbox set status='sent' where conversation_id=c;
+ -- A status reply to exact CONFIRM must bypass even a delivered draft summary.
+ select to_jsonb(d) into before_reply from public.support_order_drafts d where conversation_id=c;
+ insert into public.support_messages(business_id,conversation_id,event_id,direction,text,created_at)
+ values(b,c,'status-confirm','inbound','Confirm',now()+interval '1.5 seconds') returning id into mid;
+ insert into public.support_ai_jobs(business_id,conversation_id,inbound_message_id,status,claim_token)
+ values(b,c,mid,'processing',gen_random_uuid()) returning id,claim_token into job,token;
+ begin
+  perform public.reply_with_chat_order(job,token,'Status',draft,true);
+  raise exception 'Reply-only accepted a patch';
+ exception when raise_exception then
+  if sqlerrm<>'Reply-only cannot patch a draft' then raise; end if;
+ end;
+ result:=public.reply_with_chat_order(job,token,'Status',null,true);
+ if result<>'queued' or not exists(select from public.support_outbox where request_id=job and text='Status')
+  or before_reply is distinct from (select to_jsonb(d) from public.support_order_drafts d where conversation_id=c)
+  or exists(select from public.orders where business_id=b and external_sender_id=(select sender_id from public.support_conversations where id=c))
+ then raise exception 'Reply-only changed the draft or order'; end if;
+ perform public.reply_with_chat_order(job,token,'Retry',null,true);
+ if (select count(*) from public.support_outbox where request_id=job)<>1 then raise exception 'Duplicate status reply'; end if;
  -- A price change forces a new summary before consent.
  update public.business_products set price=35 where id=product;
  insert into public.support_messages(business_id,conversation_id,event_id,direction,text,created_at) values(b,c,'price','inbound','CONFIRM',now()+interval '2 seconds') returning id into mid;
@@ -93,7 +112,7 @@ begin
  if exists(select 1 from public.support_order_drafts where conversation_id=c2) then raise exception 'Draft cancellation failed'; end if;
  -- Invalid claim tokens cannot mutate or enqueue.
  if public.reply_with_chat_order(job,gen_random_uuid(),'Bad token',draft)<>'skipped' then raise exception 'Invalid claim accepted'; end if;
- if has_table_privilege('authenticated','public.support_order_drafts','SELECT') or has_function_privilege('anon','public.reply_with_chat_order(uuid,uuid,text,jsonb)','EXECUTE') then raise exception 'Public access'; end if;
+ if has_table_privilege('authenticated','public.support_order_drafts','SELECT') or has_function_privilege('anon','public.reply_with_chat_order(uuid,uuid,text,jsonb,boolean)','EXECUTE') then raise exception 'Public access'; end if;
 end $$;
 select 'PASS: summary, delivered consent, price recheck, atomic pending order, duplicate prevention, conversation isolation, claim token and private access' as result;
 rollback;

@@ -41,3 +41,14 @@ Protect the production environment and main branch. Scheduled runs should use re
 - Gemini listed `gemini-2.5-flash` but rejected actual generation with HTTP 404 (no longer available to new users). A live generation test succeeded with `gemini-flash-lite-latest`; this is the new dashboard/server default. Existing affected business keys were updated to that verified model.
 - Readiness and authenticated worker calls returned HTTP 200. Webhook replay returned duplicate=true without creating another job.
 - Secret values are provisioned separately and are not present in the repository.
+
+## Verified order status migration
+
+Apply `202611260001_verified_order_status_replies.sql` after
+`202611240003_repeat_chat_order_intake.sql` and before releasing the worker.
+The existing four-argument call continues to work. Check that the target
+PostgREST schema cache resolves the five-argument RPC before promotion.
+With service-role access, call `reply_with_chat_order` with null job ID,
+claim token and reply, and `p_reply_only: true`. It must return `skipped`.
+This probe is read-only. The worker refuses to claim jobs if it fails, and
+the readiness endpoint reports `order_reply_migration_required`.
