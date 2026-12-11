@@ -31,13 +31,15 @@ export async function GET(req:NextRequest){
  }
  if([...grouped.values()].some(count=>count!==1))issues.push('ambiguous_business_mapping');
  const enabled=(connections??[]).length;
- const [jobs,outbox,aiSettings,apiKeys]=await Promise.all([
+ const [jobs,outbox,aiSettings,apiKeys,orderReplyContract]=await Promise.all([
   db.from('support_ai_jobs').select('status'),
   db.from('support_outbox').select('status'),
   db.from('support_ai_settings').select('business_id,enabled'),
-  db.from('support_ai_api_keys').select('business_id').eq('enabled',true)
+  db.from('support_ai_api_keys').select('business_id').eq('enabled',true),
+  db.rpc('reply_with_chat_order',{p_job_id:null,p_claim_token:null,p_reply:null,p_reply_only:true})
  ]);
  if(jobs.error||outbox.error||aiSettings.error||apiKeys.error)issues.push('worker_database_unavailable');
+ if(orderReplyContract.error||orderReplyContract.data!=='skipped')issues.push('order_reply_migration_required');
  const aiEnabled=process.env.SUPPORTFLOW_NEW_AI_ENABLED==='true';
  const deliveryEnabled=process.env.SUPPORTFLOW_NEW_DELIVERY_ENABLED==='true';
  if(!aiEnabled)issues.push('ai_worker_flag_disabled');
