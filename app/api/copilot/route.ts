@@ -1,0 +1,147 @@
+import {NextRequest,NextResponse} from 'next/server';
+import {createClient} from '@supabase/supabase-js';
+import {db} from '@/lib/support-telegram-connect';
+import {canUseCopilot,UUID,signApproval,readApproval,validText,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {interpretCommand} from '@/lib/admin-copilot-provider';
+export const runtime='nodejs';
+export const maxDuration=60;
+const headers={'Cache-Control':'no-store'};
+const fail=(error:string,status=400)=>NextResponse.json({error},{status,headers});
+type Conversation={id:string;channel:string;sender_id:string;display_name:string;assigned_to:string|null};
+type Order={id:string;order_number:string;customer_id:string|null;source_channel:string|null;external_sender_id:string|null;status:string};
+const orderFields='id,order_number,customer_id,source_channel,external_sender_id,status';
+const convFields='id,channel,sender_id,display_name,assigned_to';
+const supported=['telegram','messenger','website'];
+async function authorize(req:NextRequest){
+ const token=req.headers.get('authorization')?.match(/^Bearer (\S+)$/)?.[1];
+ const businessId=req.headers.get('x-business-id')??'';
+ if(!token||!UUID.test(businessId))return null;
+ const database=db();
+ const {data:{user},error}=await database.auth.getUser(token);
+ if(error||!user)return null;
+ const {data:member,error:me}=await database.from('business_members').select('role').eq('business_id',businessId).eq('user_id',user.id).maybeSingle();
+ if(me||!canUseCopilot(member?.role))return null;
+ const url=process.env.NEXT_PUBLIC_SUPABASE_URL,publishable=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,secret=process.env.SUPABASE_SERVICE_ROLE_KEY;
+ if(!url||!publishable||!secret)throw Error('Service unavailable');
+ const userDb=createClient(url,publishable,{global:{headers:{Authorization:'Bearer '+token}},auth:{persistSession:false,autoRefreshToken:false}});
+ return {database,userDb,businessId,userId:user.id,secret};
+}
+type Context=NonNullable<Awaited<ReturnType<typeof authorize>>>;
+function unwrap<T>(result:{data:T|null;error:unknown}):T{
+ if(result.error||result.data===null)throw Error('Workspace data unavailable');
+ return result.data;
+}
+async function linkedChat(ctx:Context,order:Order){
+ if(!order.source_channel||!order.external_sender_id)return null;
+ const result=await ctx.database.from('support_conversations').select(convFields).eq('business_id',ctx.businessId).eq('channel',order.source_channel).eq('sender_id',order.external_sender_id).maybeSingle();
+ if(result.error)throw Error('Conversation lookup failed');
+ return result.data as Conversation|null;
+}
+function preview(ctx:Context,chat:Conversation,text:string,stock?:StockEvidence,label?:string){
+ const blocked=!supported.includes(chat.channel)?'Unsupported channel':chat.assigned_to&&chat.assigned_to!==ctx.userId?'Assigned to another teammate':null;
+ return {id:chat.id,name:chat.display_name||'Unnamed customer',channel:chat.channel,recipient:chat.sender_id,label,text,blocked,token:blocked||!validText(text,chat.channel==='messenger'?2000:4096)?null:signApproval({businessId:ctx.businessId,userId:ctx.userId,conversationId:chat.id,channel:chat.channel,senderId:chat.sender_id,text,stock},ctx.secret)};
+}
+async function targeted(ctx:Context,identifier:string,text:string){
+ const {database,businessId}=ctx;
+ const found=new Map<string,Conversation>();
+ const base=()=>database.from('support_conversations').select(convFields).eq('business_id',businessId);
+ const orderBase=()=>database.from('orders').select(orderFields).eq('business_id',businessId);
+ const ids=phoneVariants(identifier),orders=new Map<string,Order>();
+ const direct=UUID.test(identifier)?await base().eq('id',identifier).limit(21):await base().in('sender_id',ids).limit(21);
+ if(!identifier.startsWith('#'))for(const c of unwrap(direct))found.set(c.id,c);
+ const orderSearch=UUID.test(identifier)?await orderBase().eq('id',identifier).limit(21):await orderBase().eq('order_number',identifier.replace(/^#/, '')).limit(21);
+ for(const o of unwrap(orderSearch))orders.set(o.id,o);
+ if(!identifier.startsWith('#')){
+  const customerRows=unwrap(await database.from('customers').select('id').eq('business_id',businessId).in('phone',ids).limit(21));
+  if(customerRows.length>20)throw Error('Too many matches. Use an exact order number.');
+  if(customerRows.length)for(const o of unwrap(await orderBase().in('customer_id',customerRows.map(c=>c.id)).limit(21)))orders.set(o.id,o);
+  for(const o of unwrap(await orderBase().in('delivery_phone',ids).limit(21)))orders.set(o.id,o);
+ }
+ if(orders.size>20||found.size>20)throw Error('Too many matches. Use an exact order number.');
+ for(const order of orders.values()){const c=await linkedChat(ctx,order);if(c)found.set(c.id,c);}
+ if(found.size>20)throw Error('Too many matches. Use an exact order number.');
+ return [...found.values()].map(c=>preview(ctx,c,text));
+}
+async function stockouts(ctx:Context,text:string,includeMessage:boolean){
+ const {database,businessId}=ctx;
+ const orders=unwrap(await database.from('orders').select(orderFields).eq('business_id',businessId).eq('status','confirmed').order('created_at',{ascending:false}).limit(201)) as Order[];
+ const scanned=orders.slice(0,200),unmatched=new Set(scanned.map(o=>o.id));
+ const drafts=scanned.length?unwrap(await database.from('support_order_drafts').select('order_id,conversation_id,details').eq('business_id',businessId).in('order_id',scanned.map(o=>o.id))):[];
+ const productIds=[...new Set(drafts.map(d=>d.details?.product_id).filter((id):id is string=>typeof id==='string'&&UUID.test(id)))];
+ const products=productIds.length?unwrap(await database.from('business_products').select('id,name,stock_quantity').eq('business_id',businessId).in('id',productIds)):[];
+ const pmap=new Map(products.map(p=>[p.id,p]));
+ const rows:ReturnType<typeof preview>[]=[];
+ const seen=new Set<string>();
+ for(const order of scanned){
+  const linked=drafts.filter(d=>d.order_id===order.id);
+  if(linked.length!==1)continue;
+  const product=pmap.get(linked[0].details?.product_id);
+  if(!product)continue;
+  unmatched.delete(order.id);
+  if(!isOutOfStock(product.stock_quantity)||seen.has(linked[0].conversation_id))continue;
+  const chat=await linkedChat(ctx,order);
+  if(!chat||chat.id!==linked[0].conversation_id){unmatched.add(order.id);continue;}
+  seen.add(chat.id);
+  const message=includeMessage?(text||'দুঃখিত, আপনার অর্ডার করা '+product.name+' বর্তমানে স্টক শেষ হয়ে গেছে। অসুবিধার জন্য আন্তরিকভাবে দুঃখিত।'):'';
+  rows.push(preview(ctx,chat,message,{orderId:order.id,productId:product.id},'#'+order.order_number+' · '+product.name+' · Stock 0'));
+  if(rows.length>=20)break;
+ }
+ return {targets:rows,notice:'Latest '+scanned.length+' confirmed orders scanned (maximum 200). Only verified order–product links are included; '+unmatched.size+' order links not verified. Maximum 20 conversations shown. Review older/fulfilled orders manually. '+(orders.length>200?'Older orders were not scanned. ':'')+(rows.length>=20?'More matches may exist.':'')};
+}
+async function execute(ctx:Context,approval:Approval){
+ const {database,userDb,businessId,userId}=ctx;
+ // Retry the same approval safely, with the existing outbox idempotency key.
+ const existing=await database.from('support_outbox').select('id,status,conversation_id,text').eq('business_id',businessId).eq('request_id',approval.requestId).maybeSingle();
+ if(existing.error)throw Error('Could not verify previous delivery request');
+ if(existing.data){
+  if(existing.data.conversation_id!==approval.conversationId||existing.data.text!==approval.text)throw Error('Approval conflict');
+  return {id:approval.conversationId,outboxId:existing.data.id,status:existing.data.status};
+ }
+ const chat=unwrap(await database.from('support_conversations').select(convFields).eq('business_id',businessId).eq('id',approval.conversationId).single()) as Conversation;
+ if(chat.channel!==approval.channel||chat.sender_id!==approval.senderId||!supported.includes(chat.channel)||chat.assigned_to&&chat.assigned_to!==userId)throw Error('Recipient or assignment changed; create a new preview.');
+ if(approval.stock){
+  const [o,p,d]=await Promise.all([
+   database.from('orders').select(orderFields).eq('business_id',businessId).eq('id',approval.stock.orderId).single(),
+   database.from('business_products').select('stock_quantity').eq('business_id',businessId).eq('id',approval.stock.productId).single(),
+   database.from('support_order_drafts').select('details').eq('business_id',businessId).eq('order_id',approval.stock.orderId).eq('conversation_id',chat.id).single()
+  ]);
+  const order=unwrap(o);
+  if(order.status!=='confirmed'||order.source_channel!==chat.channel||order.external_sender_id!==chat.sender_id||!isOutOfStock(unwrap(p).stock_quantity)||unwrap(d).details?.product_id!==approval.stock.productId)throw Error('Stock or order changed; create a new preview.');
+ }
+ const member=await database.from('business_members').select('role').eq('business_id',businessId).eq('user_id',userId).maybeSingle();
+ if(member.error||!canUseCopilot(member.data?.role))throw Error('Admin access changed.');
+ const {data,error}=await userDb.rpc('queue_support_reply',{p_conversation_id:chat.id,p_text:approval.text,p_request_id:approval.requestId});
+ if(error||typeof data!=='string')throw Error('Queueing unconfirmed. Check Inbox before retrying.');
+ return {id:chat.id,outboxId:data,status:'queued'};
+}
+export async function POST(req:NextRequest){
+ try{
+  const ctx=await authorize(req);if(!ctx)return fail('Owner or admin access required.',403);
+  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
+  let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+  if(input?.action==='preview'){
+   if(!validText(input.command,1600))return fail('Enter a clear command.');
+   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[]},{headers});
+   if(intent.action==='message'){
+    const targets=await targeted(ctx,intent.identifier,intent.text);
+    return NextResponse.json({reply:targets.length?'Review the matching conversation and exact message before approving.':'No verified linked conversation found for that identifier.',targets,single:true},{headers});
+   }
+   const result=await stockouts(ctx,intent.text,Boolean(intent.text));
+   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true},{headers});
+  }
+  if(input?.action==='scan'||input?.action==='stock-notices'){
+   const result=await stockouts(ctx,'',input.action==='stock-notices');
+   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true},{headers});
+  }
+  if(input?.action==='approve'){
+   if(!Array.isArray(input.tokens)||input.tokens.length<1||input.tokens.length>20)return fail('Select 1–20 approved messages.');
+   let approvals:Approval[];try{approvals=input.tokens.map((t:unknown)=>readApproval(t,ctx.secret,ctx.businessId,ctx.userId))}catch{return fail('Preview expired or invalid. Create a new preview.',409)}
+   if(new Set(approvals.map(a=>a.conversationId)).size!==approvals.length)return fail('Duplicate recipients.');
+   const results=[];
+   for(const approval of approvals){try{results.push(await execute(ctx,approval))}catch(e){results.push({id:approval.conversationId,status:'needs_check',error:e instanceof Error?e.message:'Queueing unconfirmed'})}}
+   return NextResponse.json({results},{headers});
+  }
+  return fail('Unsupported action.');
+ }catch{return fail('Copilot could not complete the request. Verify Inbox before retrying.',503)}
+}
