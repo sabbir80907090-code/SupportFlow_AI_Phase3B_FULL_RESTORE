@@ -15,7 +15,7 @@ try{
  if(error?.code!=='ERR_MODULE_NOT_FOUND')throw error;
  helpers=await import('../lib/admin-copilot.ts');
 }
-const {canUseCopilot,normalizeIdentifier,parseIntent,phoneVariants,signApproval,readApproval,isOutOfStock}=helpers;
+const {canUseCopilot,normalizeIdentifier,isRecipientIdentifier,parseIntent,phoneVariants,signApproval,readApproval,isOutOfStock}=helpers;
 const businessId='11111111-1111-4111-8111-111111111111';
 const userId='22222222-2222-4222-8222-222222222222';
 const conversationId='33333333-3333-4333-8333-333333333333';
@@ -32,3 +32,23 @@ test('signed approval binds recipient, message, user, business and same idempote
 test('reject tampered, expired and malformed approvals',()=>{const token=signApproval(input,secret,time);const [body,signature]=token.split('.');const decoded=JSON.parse(Buffer.from(body,'base64url'));decoded.text='Changed';const tampered=Buffer.from(JSON.stringify(decoded)).toString('base64url')+'.'+signature;assert.throws(()=>readApproval(tampered,secret,businessId,userId,time));for(const x of ['',null,'x.y.z',token+'.'])assert.throws(()=>readApproval(x,secret,businessId,userId,time));assert.throws(()=>readApproval(token,secret,businessId,userId,time+600000))});
 test('route includes server role guard, workspace scoping, signed approval and existing authenticated queue RPC',()=>{const s=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');assert.match(s,/auth\.getUser\(token\)/);assert.match(s,/canUseCopilot\(member\?\.role\)/);assert.match(s,/readApproval\(t,ctx\.secret,ctx\.businessId,ctx\.userId\)/);assert.match(s,/userDb\.rpc\('queue_support_reply'/);assert.match(s,/p_request_id:approval\.requestId/);assert.match(s,/stock_quantity/);assert.doesNotMatch(s,/\.from\('support_outbox'\)\.insert/);assert.doesNotMatch(s,/telegramSend\(/)});
 test('sidebar and component restrict visibility to workspace admin/owner',()=>{const s=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');assert.match(s,/canDecide\?\[\['AI Copilot'/);assert.match(s,/tab==='AI Copilot'&&canDecide&&<AdminCopilot/);assert.match(s,/!canDecide&&tab==='AI Copilot'/)});
+
+test('guided recipient accepts normalized explicit numbers and UUID only',()=>{
+ for(const x of ['০১৭১২৩৪৫৬৭৮','#১০০০০০১','+8801712345678',conversationId,'123456'])assert.ok(isRecipientIdentifier(normalizeIdentifier(x)));
+ for(const x of ['','Sabbir','1; DROP TABLE orders','017abc123','123,456','x'.repeat(41)])assert.equal(isRecipientIdentifier(normalizeIdentifier(x)),false);
+});
+test('guided message preview uses existing tenant-scoped lookup and approval path without invoking AI',()=>{
+ const s=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
+ const guided=s.slice(s.indexOf("if(input?.action==='message-preview')"),s.indexOf("if(input?.action==='preview')"));
+ assert.match(guided,/normalizeIdentifier\(input.identifier\)/);
+ assert.match(guided,/isRecipientIdentifier\(identifier\).*validText\(input.text\)/);
+ assert.match(guided,/await targeted\(ctx,identifier,input.text\)/);
+ assert.doesNotMatch(guided,/interpretCommand|queue_support_reply|execute\(/);
+});
+test('copilot UI requires explicit confirmation of currently selected signed previews',()=>{
+ const s=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ assert.match(s,/!confirming\|\|!chosen.length/);
+ assert.match(s,/chosen.filter\(t=>available\(t,Date.now\(\)\)\)/);
+ assert.match(s,/ask\(\{action:'approve',tokens\}\)/);
+ assert.match(s,/dialog.current/);
+});

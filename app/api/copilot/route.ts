@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
-import {canUseCopilot,UUID,signApproval,readApproval,validText,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {canUseCopilot,UUID,signApproval,readApproval,validText,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -39,7 +39,9 @@ async function linkedChat(ctx:Context,order:Order){
 }
 function preview(ctx:Context,chat:Conversation,text:string,stock?:StockEvidence,label?:string){
  const blocked=!supported.includes(chat.channel)?'Unsupported channel':chat.assigned_to&&chat.assigned_to!==ctx.userId?'Assigned to another teammate':null;
- return {id:chat.id,name:chat.display_name||'Unnamed customer',channel:chat.channel,recipient:chat.sender_id,label,text,blocked,token:blocked||!validText(text,chat.channel==='messenger'?2000:4096)?null:signApproval({businessId:ctx.businessId,userId:ctx.userId,conversationId:chat.id,channel:chat.channel,senderId:chat.sender_id,text,stock},ctx.secret)};
+ const now=Date.now();
+ const token=blocked||!validText(text,chat.channel==='messenger'?2000:4096)?null:signApproval({businessId:ctx.businessId,userId:ctx.userId,conversationId:chat.id,channel:chat.channel,senderId:chat.sender_id,text,stock},ctx.secret,now);
+ return {id:chat.id,name:chat.display_name||'Unnamed customer',channel:chat.channel,recipient:chat.sender_id,label,text,blocked,token,expiresAt:token?now+10*60*1000:null};
 }
 async function targeted(ctx:Context,identifier:string,text:string){
  const {database,businessId}=ctx;
@@ -62,10 +64,11 @@ async function targeted(ctx:Context,identifier:string,text:string){
  if(found.size>20)throw Error('Too many matches. Use an exact order number.');
  return [...found.values()].map(c=>preview(ctx,c,text));
 }
-async function stockouts(ctx:Context,text:string,includeMessage:boolean){
+async function stockouts(ctx:Context,text:string,includeMessage:boolean,language:unknown='bn'){
  const {database,businessId}=ctx;
  const orders=unwrap(await database.from('orders').select(orderFields).eq('business_id',businessId).eq('status','confirmed').order('created_at',{ascending:false}).limit(201)) as Order[];
- const scanned=orders.slice(0,200),unmatched=new Set(scanned.map(o=>o.id));
+ const scanned=orders.slice(0,200);
+ let checked=0,unverifiedLinks=0,unknownStock=0;
  const drafts=scanned.length?unwrap(await database.from('support_order_drafts').select('order_id,conversation_id,details').eq('business_id',businessId).in('order_id',scanned.map(o=>o.id))):[];
  const productIds=[...new Set(drafts.map(d=>d.details?.product_id).filter((id):id is string=>typeof id==='string'&&UUID.test(id)))];
  const products=productIds.length?unwrap(await database.from('business_products').select('id,name,stock_quantity').eq('business_id',businessId).in('id',productIds)):[];
@@ -73,20 +76,22 @@ async function stockouts(ctx:Context,text:string,includeMessage:boolean){
  const rows:ReturnType<typeof preview>[]=[];
  const seen=new Set<string>();
  for(const order of scanned){
+  checked++;
   const linked=drafts.filter(d=>d.order_id===order.id);
-  if(linked.length!==1)continue;
+  if(linked.length!==1){unverifiedLinks++;continue;}
   const product=pmap.get(linked[0].details?.product_id);
-  if(!product)continue;
-  unmatched.delete(order.id);
+  if(!product){unverifiedLinks++;continue;}
+  if(typeof product.stock_quantity!=='number'||!Number.isInteger(product.stock_quantity)||product.stock_quantity<0){unknownStock++;continue;}
   if(!isOutOfStock(product.stock_quantity)||seen.has(linked[0].conversation_id))continue;
   const chat=await linkedChat(ctx,order);
-  if(!chat||chat.id!==linked[0].conversation_id){unmatched.add(order.id);continue;}
+  if(!chat||chat.id!==linked[0].conversation_id){unverifiedLinks++;continue;}
   seen.add(chat.id);
-  const message=includeMessage?(text||'দুঃখিত, আপনার অর্ডার করা '+product.name+' বর্তমানে স্টক শেষ হয়ে গেছে। অসুবিধার জন্য আন্তরিকভাবে দুঃখিত।'):'';
+  const message=includeMessage?(text||(language==='en'?'Sorry, your ordered product '+product.name+' is currently out of stock. We apologize for the inconvenience.':'দুঃখিত, আপনার অর্ডার করা '+product.name+' বর্তমানে স্টক শেষ হয়ে গেছে। অসুবিধার জন্য আন্তরিকভাবে দুঃখিত।')):'';
   rows.push(preview(ctx,chat,message,{orderId:order.id,productId:product.id},'#'+order.order_number+' · '+product.name+' · Stock 0'));
   if(rows.length>=20)break;
  }
- return {targets:rows,notice:'Latest '+scanned.length+' confirmed orders scanned (maximum 200). Only verified order–product links are included; '+unmatched.size+' order links not verified. Maximum 20 conversations shown. Review older/fulfilled orders manually. '+(orders.length>200?'Older orders were not scanned. ':'')+(rows.length>=20?'More matches may exist.':'')};
+ const summary={checked,unverifiedLinks,unknownStock,matchedConversations:rows.length,olderOrders:orders.length>200,limitReached:checked<scanned.length};
+ return {targets:rows,summary,notice:'Checked '+checked+' recent confirmed orders; '+rows.length+' verified stock-out conversation(s). '+unverifiedLinks+' order links not verified; '+unknownStock+' stock quantities unknown. Maximum 200 orders and 20 conversations. Review older or fulfilled orders manually. '+(summary.olderOrders||summary.limitReached?'More matches may exist.':'')};
 }
 async function execute(ctx:Context,approval:Approval){
  const {database,userDb,businessId,userId}=ctx;
@@ -119,20 +124,27 @@ export async function POST(req:NextRequest){
   const ctx=await authorize(req);if(!ctx)return fail('Owner or admin access required.',403);
   const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
   let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+  // Guided message drafting does not require an AI provider and preserves the exact admin text.
+  if(input?.action==='message-preview'){
+   const identifier=typeof input.identifier==='string'?normalizeIdentifier(input.identifier):'';
+   if(!isRecipientIdentifier(identifier)||!validText(input.text))return fail('Enter a valid phone, order number or conversation ID and message.');
+   const targets=await targeted(ctx,identifier,input.text);
+   return NextResponse.json({reply:targets.length?'Review the matching conversation and exact message before approving.':'No verified linked conversation found for that identifier.',targets,single:true,kind:'message'},{headers});
+  }
   if(input?.action==='preview'){
    if(!validText(input.command,1600))return fail('Enter a clear command.');
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
-   if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[]},{headers});
+   if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
     const targets=await targeted(ctx,intent.identifier,intent.text);
-    return NextResponse.json({reply:targets.length?'Review the matching conversation and exact message before approving.':'No verified linked conversation found for that identifier.',targets,single:true},{headers});
+    return NextResponse.json({reply:targets.length?'Review the matching conversation and exact message before approving.':'No verified linked conversation found for that identifier.',targets,single:true,kind:'message'},{headers});
    }
    const result=await stockouts(ctx,intent.text,Boolean(intent.text));
-   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true},{headers});
+   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true,kind:intent.text?'stock-draft':'stock-scan',summary:result.summary},{headers});
   }
   if(input?.action==='scan'||input?.action==='stock-notices'){
-   const result=await stockouts(ctx,'',input.action==='stock-notices');
-   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true},{headers});
+   const result=await stockouts(ctx,'',input.action==='stock-notices',input.language);
+   return NextResponse.json({reply:result.notice,targets:result.targets,single:false,stockContext:true,kind:input.action==='stock-notices'?'stock-draft':'stock-scan',summary:result.summary},{headers});
   }
   if(input?.action==='approve'){
    if(!Array.isArray(input.tokens)||input.tokens.length<1||input.tokens.length>20)return fail('Select 1–20 approved messages.');
