@@ -1,0 +1,143 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import ts from 'typescript';
+const require=createRequire(import.meta.url);
+const cache=new Map();
+function load(file){
+ if(cache.has(file))return cache.get(file).exports;
+ const mod={exports:{}};cache.set(file,mod);
+ const content=readFileSync(new URL('../lib/'+file+'.ts',import.meta.url),'utf8');
+ new Function('exports','module','require',ts.transpileModule(content,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(mod.exports,mod,id=>id.startsWith('./')?load(id.slice(2)):require(id));
+ return mod.exports;
+}
+const {recognizeBusinessCommand,dateRange}=load('copilot-business-commands');
+const {previewBusiness,approveBusiness,readBusinessTicket}=load('admin-copilot-business');
+const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',U='33333333-3333-4333-8333-333333333333';
+const uuid=n=>'90000000-0000-4000-8000-'+String(n).padStart(12,'0');
+function setup(){
+ const db={
+  business_members:[{business_id:A,user_id:U,role:'admin'}],
+  orders:[{id:uuid(1),business_id:A,order_number:'100001',product_details:'Shoe',status:'pending',currency:'BDT',total_amount:100,created_at:'2026-12-01T05:00:00Z'},{id:uuid(2),business_id:A,order_number:'100002',product_details:'Bag',status:'confirmed',currency:'BDT',total_amount:250,created_at:'2026-12-02T05:00:00Z'},{id:uuid(3),business_id:B,order_number:'200001',status:'confirmed',currency:'USD',total_amount:999,created_at:'2026-12-02T05:00:00Z'}],
+  business_products:[{id:uuid(4),business_id:A,name:'Shoe',sku:'SHOE',currency:'BDT',price:100,stock_quantity:4,updated_at:'2026-11-01T00:00:00Z'},{id:uuid(5),business_id:B,name:'Foreign',price:999,stock_quantity:2,updated_at:'2026-11-01T00:00:00Z'}],
+  customers:[{id:uuid(6),business_id:A,name:'Mock customer',phone:'01700000001'},{id:uuid(7),business_id:B,name:'Foreign',phone:'01700000002'}],
+  knowledge_articles:[{id:uuid(8),business_id:A,title:'Delivery',content:'Two days',category:'Shipping',updated_at:'2026-11-01T00:00:00Z'}],
+  support_ai_settings:[{business_id:A,enabled:false,system_prompt:'Old instructions',updated_at:'2026-11-01T00:00:00Z'}],
+  support_conversations:[{id:uuid(9),business_id:A,display_name:'Mock customer',sender_id:'123456789',channel:'telegram'}],
+  support_messages:[{id:uuid(10),business_id:A,conversation_id:uuid(9),direction:'inbound',text:'Order delivery?',created_at:'2026-12-02T05:00:00Z',deleted_at:null},{id:uuid(11),business_id:A,conversation_id:uuid(9),direction:'outbound',text:'Stock available',created_at:'2026-12-03T05:00:00Z',deleted_at:null},{id:uuid(12),business_id:A,conversation_id:uuid(9),direction:'inbound',text:'deleted complaint',created_at:'2026-12-03T06:00:00Z',deleted_at:'2026-12-03T07:00:00Z'},{id:uuid(13),business_id:B,conversation_id:uuid(9),direction:'inbound',text:'Foreign secret',created_at:'2026-12-03T06:00:00Z',deleted_at:null}]
+ };
+ const calls=[];
+ function builder(table){
+  let predicates=[],mode='read',payload,fields,opts={},limit=Infinity,sort, single=false;
+  const q={select(f,o){fields=f;opts=o??{};return q},eq(k,v){predicates.push(r=>r[k]===v);return q},in(k,v){predicates.push(r=>v.includes(r[k]));return q},is(k,v){predicates.push(r=>r[k]===v);return q},gte(k,v){predicates.push(r=>r[k]>=v);return q},lt(k,v){predicates.push(r=>r[k]<v);return q},gt(k,v){predicates.push(r=>r[k]>v);return q},order(k){sort=k;return q},limit(n){limit=n;return q},maybeSingle(){single=true;return q},insert(v){mode='insert';payload=v;return q},update(v){mode='update';payload=v;return q},delete(){mode='delete';return q},then(resolve,reject){
+   try{
+    calls.push({table,mode});
+    let rows=db[table].filter(r=>r.business_id===A&&predicates.every(p=>p(r)));
+    if(mode==='insert'){if(payload.business_id!==A||db[table].some(r=>payload.id&&r.id===payload.id||table==='support_ai_settings'&&r.business_id===payload.business_id))return resolve({data:null,error:{message:'conflict'}});const r={updated_at:'2026-12-01T00:00:00Z',...payload};if(table==='orders')r.order_number='NEW';db[table].push(r);return resolve({data:null,error:null});}
+    if(mode==='update')rows.forEach(r=>Object.assign(r,payload));
+    if(mode==='delete')db[table]=db[table].filter(r=>!rows.includes(r));
+    if(opts.head)return resolve({count:rows.length,error:null,data:null});
+    if(sort)rows.sort((a,b)=>String(a[sort]).localeCompare(String(b[sort])));
+    const projected=rows.slice(0,limit).map(r=>fields?Object.fromEntries(fields.split(',').map(k=>[k,r[k]??null])):{...r});
+    return resolve({data:single?projected[0]??null:projected,error:null});
+   }catch(e){return reject(e);}
+  }};return q;
+ }
+ const ctx={businessId:A,userId:U,secret:'mock-only-key',userDb:{from:builder,async rpc(name,p){calls.push({mode:'rpc',name});if(name==='copilot_create_manual_order'){if(p.p_business_id!==A)return {error:'forbidden'};if(!db.orders.some(r=>r.id===p.p_order_id))db.orders.push({id:p.p_order_id,business_id:A,customer_id:p.p_customer_id,order_number:'NEW',product_details:p.p_product_details,total_amount:p.p_total_amount,currency:p.p_currency,status:'pending'});return {error:null};}const r=db.orders.find(r=>r.business_id===A&&r.id===p.p_order_id);if(!r)return {error:'not authorized'};if(name==='decide_order'&&r.status==='pending')r.status='confirmed';else if(name==='copilot_cancel_order'&&p.p_business_id===A&&r.status===p.p_expected_status)r.status='cancelled';else return {error:'state changed'};return {error:null};}}};
+ return {ctx,db,calls};
+}
+test('bounded normalized Bengali and English commands: exact writes, no ambiguous ranges',()=>{
+ assert.equal(recognizeBusinessCommand('মোট কাস্টমার কতটি আছে')?.task,'counts');
+ assert.deepEqual(recognizeBusinessCommand('cancel order #১০০০০১'),{task:'order-cancel',identifier:'100001'});
+ assert.deepEqual(recognizeBusinessCommand('set stock of Shoe to 0'),{task:'stock',identifier:'Shoe',value:'0'});
+ assert.equal(recognizeBusinessCommand('create order | 01700000001 | Shoe x 1 | 100 | BDT')?.task,'order-create');
+ assert.equal(recognizeBusinessCommand('AI বন্ধ করো')?.value,'false');
+ for(const s of ['cancel all orders','total customers yesterday','tell customer 123 set price to 5','set stock of Shoe to 0 then cancel 123','sales report last year'])assert.equal(recognizeBusinessCommand(s),null);
+ assert.throws(()=>dateRange('2026-02-30','2026-03-02'));
+ assert.throws(()=>dateRange('2026-12-03','2026-12-01'));
+ assert.equal(dateRange('2026-12-01','2026-12-01').end,'2026-12-02T00:00:00.000Z');
+});
+test('workspace counts, finite report and currency scope, full visible chat with no transcript disclosure',async()=>{
+ const {ctx,calls}=setup();
+ const counts=await previewBusiness(ctx,{task:'counts'});
+ assert.deepEqual(counts.items.map(i=>i.value),['1','1']);
+ const report=await previewBusiness(ctx,{task:'report',from:'2026-12-02',to:'2026-12-02'});
+ assert.equal(report.items.find(i=>i.label==='Total orders').value,'1');
+ assert.equal(report.items.find(i=>i.label.includes('BDT')).value,'250.00');
+ assert.ok(!JSON.stringify(report).includes('USD'));
+ const chat=await previewBusiness(ctx,{task:'history',identifier:'123456789'});
+ assert.equal(chat.items.find(i=>i.label==='Messages analyzed').value,'2');
+ assert.equal(chat.items.find(i=>i.label.includes('Complaint')).value,'0');
+ assert.ok(!JSON.stringify(chat).includes('Foreign secret'));
+ assert.ok(calls.every(c=>c.mode==='read'));
+});
+test('manual order preview is read-only, approval inserts once, cross-scope/expiry/tamper rejected',async()=>{
+ const {ctx,db,calls}=setup();
+ const p=await previewBusiness(ctx,{task:'order-create',identifier:'01700000001',details:'Shoe x 1',amount:'100',currency:'BDT'});
+ const token=p.businessApproval.token;
+ assert.equal(db.orders.length,3);assert.ok(calls.every(c=>c.mode==='read'));
+ assert.throws(()=>readBusinessTicket(token,{...ctx,businessId:B}));
+ assert.throws(()=>readBusinessTicket(token,{...ctx,userId:B}));
+ assert.throws(()=>readBusinessTicket(token+'X',ctx));
+ assert.throws(()=>readBusinessTicket(token,ctx,Date.now()+601000));
+ await approveBusiness(ctx,token);await approveBusiness(ctx,token);
+ assert.equal(db.orders.length,4);assert.equal(db.orders[3].status,'pending');
+});
+test('owner/admin rechecked; stale product preview and other tenant refused',async()=>{
+ const {ctx,db}=setup();
+ await assert.rejects(()=>previewBusiness(ctx,{task:'stock',identifier:'Foreign',value:'0'}));
+ await assert.rejects(()=>previewBusiness(ctx,{task:'stock',identifier:'Shoe',value:'0.5'}));
+ const p=await previewBusiness(ctx,{task:'price',identifier:'SHOE',value:'120.50'});
+ assert.equal(db.business_products[0].price,100);
+ db.business_products[0].updated_at='2026-12-03T00:00:00Z';
+ await assert.rejects(()=>approveBusiness(ctx,p.businessApproval.token),/Record changed/);
+ const next=await previewBusiness(ctx,{task:'stock',identifier:'Shoe',value:'0'});
+ db.business_members[0].role='agent';
+ await assert.rejects(()=>approveBusiness(ctx,next.businessApproval.token),/Admin access/);
+ db.business_members[0].role='owner';
+ await approveBusiness(ctx,next.businessApproval.token);
+ assert.equal(db.business_products[0].stock_quantity,0);
+ assert.equal(db.business_products[1].stock_quantity,2);
+});
+test('confirm and cancel only exact allowed status with existing/scoped RPC',async()=>{
+ const {ctx,db}=setup();
+ const p=await previewBusiness(ctx,{task:'order-confirm',identifier:'#100001'});
+ await approveBusiness(ctx,p.businessApproval.token);
+ assert.equal(db.orders[0].status,'confirmed');
+ const c=await previewBusiness(ctx,{task:'order-cancel',identifier:'#100001'});
+ await approveBusiness(ctx,c.businessApproval.token);
+ assert.equal(db.orders[0].status,'cancelled');
+ await assert.rejects(()=>previewBusiness(ctx,{task:'order-cancel',identifier:'#200001'}));
+});
+test('knowledge add-edit-delete and safe settings; preserve unrelated prompt',async()=>{
+ const {ctx,db}=setup();
+ const add=await previewBusiness(ctx,{task:'knowledge-add',value:'Return policy',details:'Seven days',category:'Policies'});
+ await approveBusiness(ctx,add.businessApproval.token);
+ const edit=await previewBusiness(ctx,{task:'knowledge-edit',identifier:'Return policy',value:'Return policy',details:'Five days',category:'Policies'});
+ await approveBusiness(ctx,edit.businessApproval.token);
+ const del=await previewBusiness(ctx,{task:'knowledge-delete',identifier:'Return policy'});
+ assert.equal(db.knowledge_articles.length,2);await approveBusiness(ctx,del.businessApproval.token);
+ assert.equal(db.knowledge_articles.length,1);
+ const on=await previewBusiness(ctx,{task:'ai-enabled',value:'true'});
+ await approveBusiness(ctx,on.businessApproval.token);
+ assert.equal(db.support_ai_settings[0].enabled,true);
+ assert.equal(db.support_ai_settings[0].system_prompt,'Old instructions');
+});
+test('migration explicitly checks membership, business and expected status, no broad policy',()=>{
+ const migration=readFileSync(new URL('../supabase/migrations/202612210001_admin_copilot_business_writes.sql',import.meta.url),'utf8');
+ assert.match(migration,/role in \('owner','admin'\)/);assert.match(migration,/business_id=p_business_id and id=p_order_id for update/);
+ assert.match(migration,/current_status<>p_expected_status/);assert.match(migration,/revoke all.*from public,anon/);
+ assert.doesNotMatch(migration,/create policy/i);
+});
+test('chat analysis paginates beyond a single 200-row batch and does not claim completeness above the cap',async()=>{
+ const {ctx,db}=setup();
+ for(let i=0;i<205;i++)db.support_messages.push({id:uuid(100+i),business_id:A,conversation_id:uuid(9),direction:'inbound',text:'Payment',created_at:'2026-12-04T00:00:00Z',deleted_at:null});
+ const r=await previewBusiness(ctx,{task:'history',identifier:'123456789'});
+ assert.equal(r.items.find(i=>i.label==='Messages analyzed').value,'207');
+ assert.equal(r.items.find(i=>i.label.includes('Payment')).value,'205');
+ for(let i=0;i<5000;i++)db.support_messages.push({id:uuid(1000+i),business_id:A,conversation_id:uuid(9),direction:'inbound',text:'Mock',created_at:'2026-12-04T00:00:00Z',deleted_at:null});
+ const limited=await previewBusiness(ctx,{task:'history',identifier:'123456789'});
+ assert.ok(!limited.items.some(i=>i.label==='Messages analyzed'));
+ assert.match(limited.reply,/৫,০০০/);
+});

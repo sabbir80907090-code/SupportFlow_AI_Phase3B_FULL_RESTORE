@@ -2,6 +2,8 @@ import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
 import {canUseCopilot,UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
+import {recognizeBusinessCommand} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -124,6 +126,10 @@ export async function POST(req:NextRequest){
   const ctx=await authorize(req);if(!ctx)return fail('Owner or admin access required.',403);
   const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
   let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+  if(input?.action==='business-task'||input?.action==='business-approve'){
+   try{return NextResponse.json(input.action==='business-task'?await previewBusiness(ctx,input.input):await approveBusiness(ctx,input.token),{headers});}
+   catch(e){return fail(e instanceof Error?e.message:'Business action failed.',409)}
+  }
   // Guided message drafting does not require an AI provider and preserves the exact admin text.
   if(input?.action==='message-preview'){
    const identifier=typeof input.identifier==='string'?normalizeIdentifier(input.identifier):'';
@@ -143,6 +149,8 @@ export async function POST(req:NextRequest){
     if(error||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)return fail('Order count unavailable. Try again or open Orders.',503);
     return NextResponse.json({reply:formatOrderCount(question,count),targets:[],kind:'order-count',orderCount:{count,status:question.status}},{headers});
    }
+   const business=recognizeBusinessCommand(input.command);
+   if(business){try{return NextResponse.json(await previewBusiness(ctx,business),{headers});}catch(e){return fail(e instanceof Error?e.message:'Business task failed.',409)}}
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
