@@ -8,6 +8,39 @@ export type Approval={businessId:string;userId:string;conversationId:string;chan
 export function validText(text:unknown,max=2000):text is string{return typeof text==='string'&&text.trim().length>0&&text.length<=max;}
 export function normalizeIdentifier(value:string){return value.replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim();}
 export function isRecipientIdentifier(identifier:string){return /^(?:#?[0-9]{1,20}|\+?[0-9][0-9 -]{5,22})$/.test(identifier)||UUID.test(identifier);}
+// Read-only order questions use a conservative local grammar. Unknown filters
+// (dates, product names, customer names, delivery status, etc.) never silently
+// turn into an all-time count. The model does not generate the count.
+export const ORDER_COUNT_STATUSES=['all','pending','confirmed','cancelled','rejected'] as const;
+export type OrderCountStatus=typeof ORDER_COUNT_STATUSES[number];
+export type OrderCountQuestion={status:OrderCountStatus;language:'bn'|'en'};
+const orderWords=new Set(['order','orders','অর্ডার','অর্ডারের','অর্ডারগুলো','অর্ডারগুলি']);
+const countWords=new Set(['many','count','number','total','কয়','কয়','কয়টা','কয়টা','কয়টি','কয়টি','কত','কতো','কতটি','কতটা','কতগুলো','কতগুলি','মোট','সংখ্যা','koy','koyta','koto','kotota']);
+const fillers=new Set(['how','of','the','all','my','our','in','this','workspace','business','do','i','we','have','are','is','there','please','tell','me','show','what','current','currently','টা','টি','খানা','আছে','আসে','হয়েছে','হয়েছে','হল','আমার','আমাদের','এই','ব্যবসায়','ব্যবসায়','ওয়ার্কস্পেসে','ওয়ার্কস্পেসে','মধ্যে','দেখাও','বলো','বলুন','জানাও','জানান','জানতে','চাই','ache','ase','acche','ta','ti','amar','amader','ase']);
+const statusWords:Record<string,OrderCountStatus>={
+ pending:'pending','পেন্ডিং':'pending','অপেক্ষমাণ':'pending','অপেক্ষায়':'pending',
+ confirmed:'confirmed',confirm:'confirmed',approved:'confirmed','কনফার্ম':'confirmed','কনফার্মড':'confirmed','অনুমোদিত':'confirmed',
+ cancelled:'cancelled',canceled:'cancelled',cancel:'cancelled','বাতিল':'cancelled','ক্যানসেল':'cancelled','ক্যান্সেল':'cancelled',
+ rejected:'rejected',reject:'rejected','রিজেক্ট':'rejected','প্রত্যাখ্যাত':'rejected',
+};
+export function recognizeOrderCount(command:string):OrderCountQuestion|null{
+ const words=command.normalize('NFKC').toLowerCase().replace(/[?!.。।]+/g,' ').trim().split(/\s+/);
+ if(!words.some(w=>orderWords.has(w))||!words.some(w=>countWords.has(w)))return null;
+ const statuses=new Set<OrderCountStatus>();
+ for(const word of words){
+  if(Object.hasOwn(statusWords,word)){statuses.add(statusWords[word]);continue;}
+  if(!orderWords.has(word)&&!countWords.has(word)&&!fillers.has(word))return null;
+ }
+ if(statuses.size>1)return null;
+ return {status:[...statuses][0]??'all',language:/[\u0980-\u09ff]/.test(command)||words.some(w=>['koy','koyta','koto','kotota'].includes(w))?'bn':'en'};
+}
+export function formatOrderCount(question:OrderCountQuestion,count:number){
+ if(!Number.isSafeInteger(count)||count<0)throw Error('Invalid order count');
+ const en={all:'total',pending:'pending',confirmed:'confirmed',cancelled:'cancelled',rejected:'rejected'}[question.status];
+ const bn={all:'মোট',pending:'পেন্ডিং',confirmed:'কনফার্ম',cancelled:'বাতিল',rejected:'রিজেক্ট করা'}[question.status];
+ const value=count.toLocaleString(question.language==='bn'?'bn-BD':'en-US');
+ return question.language==='bn'?'আপনার এই Workspace-এ '+bn+' '+value+'টি অর্ডার আছে।':'Your workspace has '+value+' '+en+' order'+(count===1?'':'s')+'.';
+}
 export function parseIntent(raw:string,command:string):Intent{
  const data=JSON.parse(raw) as Record<string,unknown>;
  if(!data||typeof data!=='object')throw Error('Invalid AI response');

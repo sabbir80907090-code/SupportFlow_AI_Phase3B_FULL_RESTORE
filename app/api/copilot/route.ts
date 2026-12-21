@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
-import {canUseCopilot,UUID,signApproval,readApproval,validText,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {canUseCopilot,UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -133,6 +133,16 @@ export async function POST(req:NextRequest){
   }
   if(input?.action==='preview'){
    if(!validText(input.command,1600))return fail('Enter a clear command.');
+   // Count only actual rows visible to the authenticated user (RLS + explicit workspace filter).
+   // No AI key, customer data, or order mutation is involved for this read-only action.
+   const question=recognizeOrderCount(input.command);
+   if(question){
+    let query=ctx.userDb.from('orders').select('id',{count:'exact',head:true}).eq('business_id',ctx.businessId);
+    if(question.status!=='all')query=query.eq('status',question.status);
+    const {count,error}=await query;
+    if(error||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)return fail('Order count unavailable. Try again or open Orders.',503);
+    return NextResponse.json({reply:formatOrderCount(question,count),targets:[],kind:'order-count',orderCount:{count,status:question.status}},{headers});
+   }
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
