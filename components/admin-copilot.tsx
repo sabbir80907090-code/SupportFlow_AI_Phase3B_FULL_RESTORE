@@ -1,13 +1,13 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
-import {AlertCircle,ArrowRight,Bot,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,Plus,Send,ShieldCheck,X} from 'lucide-react';
+import {AlertCircle,ArrowRight,Bot,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X} from 'lucide-react';
 import {getSupabase} from '@/lib/supabase';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
 type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
-type Preview={reply:string;targets:Target[];single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft';summary?:ScanSummary};
+type Preview={reply:string;targets:Target[];single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count';summary?:ScanSummary;orderCount?:{count:number;status:string}};
 type Turn={role:'admin';text:string}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
 type Request={action:'preview';command:string;stockContext:boolean}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string};
 const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-sm font-semibold text-ink hover:border-brand hover:bg-canvas disabled:opacity-50';
@@ -17,7 +17,7 @@ const panel='rounded-2xl border border-line bg-panel';
 const accepted=(r:Result)=>['queued','claimed','sent'].includes(r.status);
 const available=(t:Target,now:number)=>Boolean(t.token)&&(!t.expiresAt||t.expiresAt>now);
 
-export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenInbox:()=>void}){
+export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:string;onOpenInbox:()=>void;onOpenOrders:()=>void}){
  const [language,setLanguage]=useState<'bn'|'en'>('en');
  const [noticeLanguage,setNoticeLanguage]=useState<'bn'|'en'>('bn');
  const tr=(en:string,bn:string)=>language==='bn'?bn:en;
@@ -125,6 +125,7 @@ export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenI
  }
  function errorText(){
   if(language==='en')return error;
+  if(error.includes('Order count unavailable'))return 'অর্ডারের সংখ্যা পাওয়া যাচ্ছে না। আবার চেষ্টা করুন অথবা Orders খুলুন।';
   if(error.includes('expired or invalid'))return 'খসড়ার মেয়াদ শেষ হয়েছে বা আর বৈধ নেই। নতুন প্রিভিউ তৈরি করুন। আগে পাঠানোর চেষ্টা করে থাকলে Inbox যাচাই করুন।';
   if(error.includes('Configure an enabled AI'))return 'AI setup থেকে একটি AI মডেল চালু করুন। চাইলে নম্বর দিয়ে মেসেজ তৈরির সুবিধা ব্যবহার করুন।';
   if(error.includes('AI could not interpret'))return 'নির্দেশটি বোঝা যায়নি। একটি নির্দিষ্ট নম্বর ও কী বলতে হবে লিখুন।';
@@ -134,6 +135,7 @@ export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenI
   return tr(error,'কাজটি সম্পন্ন করা যায়নি। নিচের বিস্তারিত দেখুন।');
  }
  const quickActions=[
+  {icon:ListOrdered,label:tr('Order count','অর্ডারের সংখ্যা'),detail:tr('See total orders','মোট অর্ডার দেখুন'),fn:()=>{const command=tr('How many orders are there?','কয়টা order আছে?');void run({action:'preview',command,stockContext:false},command);}},
   {icon:PackageSearch,label:tr('Find stock-outs','স্টক শেষের অর্ডার'),detail:tr('Find confirmed orders with no stock','কোন অর্ডারের পণ্য শেষ, দেখুন'),fn:()=>quick('scan')},
   {icon:MessageSquare,label:tr('Message a customer','কাস্টমারকে মেসেজ'),detail:tr('Use a phone or order number','ফোন বা অর্ডার নম্বর দিয়ে'),fn:()=>setGuided(v=>!v)},
   {icon:Send,label:tr('Notify stock-outs','স্টক শেষের নোটিফিকেশন'),detail:tr('Prepare notices for review','একাধিক কাস্টমারের খসড়া তৈরি'),fn:()=>quick('stock-notices')}
@@ -146,7 +148,7 @@ export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenI
   <div className="copilot-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-2 sm:space-y-4 md:px-1">
    <div className={panel+' p-3 sm:p-4'}>
     {!turns.length&&!guided&&<><h4 className="text-xl font-bold leading-snug text-ink">{tr('What can I help you with?','আজ কী করতে চান?')}</h4><p className="mt-1.5 text-sm leading-6 text-subtle">{tr('Ask in Bangla or English, or choose a task. Messages require your approval.','বাংলা বা ইংরেজিতে নির্দেশ দিন, অথবা একটি কাজ বেছে নিন। মেসেজ পাঠাতে আপনার অনুমতি লাগবে।')}</p></>}
-    <div className={'grid gap-2 sm:grid-cols-3 '+(!turns.length&&!guided?'mt-4':'')}>
+    <div className={'grid gap-2 sm:grid-cols-2 xl:grid-cols-4 '+(!turns.length&&!guided?'mt-4':'')}>
      {quickActions.map(({icon:Icon,label,detail,fn})=><button key={label} type="button" disabled={Boolean(busy)} onClick={fn} className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl border border-line bg-canvas px-3 py-2.5 sm:min-h-14 sm:p-3 text-left hover:border-brand hover:bg-brand/5"><Icon size={20} className="shrink-0 text-brand"/><span className="min-w-0 flex-1"><span className="block text-sm font-bold leading-5 text-ink">{label}</span>{!turns.length&&<span className="mt-1 hidden text-xs leading-5 text-subtle sm:block">{detail}</span>}</span><ArrowRight size={15} className="hidden shrink-0 text-subtle lg:block"/></button>)}
     </div>
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-subtle"><label htmlFor="notice-language">{tr('Stock-out message language','স্টক শেষের মেসেজের ভাষা')}</label><select id="notice-language" value={noticeLanguage} disabled={Boolean(busy)} onChange={e=>setNoticeLanguage(e.target.value==='en'?'en':'bn')} className="min-h-11 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold text-ink"><option value="bn">বাংলা</option><option value="en">English</option></select></div>
@@ -163,7 +165,7 @@ export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenI
      {t.role==='assistant'&&<span className="mt-1 hidden h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:grid"><Bot size={17}/></span>}
      <div className={'min-w-0 max-w-[96%] rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[88%] '+(t.role==='admin'?'bg-brand text-white dark:text-slate-950':'border border-line bg-panel text-ink')}>
       <p className="mb-1 text-xs font-bold opacity-80">{t.role==='admin'?tr('You','আপনি'):'AI Copilot'}</p>
-      {t.role==='admin'?<p className="whitespace-pre-wrap break-words">{t.text}</p>:'preview' in t?<><p className="whitespace-pre-wrap break-words">{summaryText(t.preview)}</p>{t.preview.summary&&scanDetails(t.preview.summary)}</>:<><p>{tr(number(t.results.filter(accepted).length)+' request(s) accepted or already in outbox.',number(t.results.filter(accepted).length)+'টি মেসেজের অনুরোধ গ্রহণ করা হয়েছে বা Outbox-এ আছে।')}</p>{t.results.some(r=>!accepted(r))&&<p>{tr('Some requests need review.','কিছু মেসেজের অনুরোধ যাচাই করতে হবে।')}</p>}<p className="mt-1 text-subtle">{tr('Check Inbox to verify actual delivery.','বাস্তবে মেসেজ পৌঁছেছে কি না Inbox-এ দেখুন।')}</p></>}
+      {t.role==='admin'?<p className="whitespace-pre-wrap break-words">{t.text}</p>:'preview' in t?<><p className="whitespace-pre-wrap break-words">{summaryText(t.preview)}</p>{t.preview.summary&&scanDetails(t.preview.summary)}{t.preview.kind==='order-count'&&<div className="mt-3 flex flex-wrap items-center gap-2"><span className="flex items-center gap-1.5 text-xs text-subtle"><ShieldCheck size={14} className="text-brand"/>{tr('Workspace data · read-only','Workspace-এর তথ্য · শুধু পড়া')}</span><button type="button" className={secondary} onClick={onOpenOrders}>{tr('View Orders','Orders দেখুন')}<ArrowRight size={16}/></button></div>}</>:<><p>{tr(number(t.results.filter(accepted).length)+' request(s) accepted or already in outbox.',number(t.results.filter(accepted).length)+'টি মেসেজের অনুরোধ গ্রহণ করা হয়েছে বা Outbox-এ আছে।')}</p>{t.results.some(r=>!accepted(r))&&<p>{tr('Some requests need review.','কিছু মেসেজের অনুরোধ যাচাই করতে হবে।')}</p>}<p className="mt-1 text-subtle">{tr('Check Inbox to verify actual delivery.','বাস্তবে মেসেজ পৌঁছেছে কি না Inbox-এ দেখুন।')}</p></>}
      </div>
     </div>)}
     {busy==='preview'&&<div role="status" className="flex items-center gap-2 px-3 py-2 text-sm text-subtle"><LoaderCircle size={18} className="animate-spin text-brand"/>{tr('Checking your request…','আপনার নির্দেশ যাচাই করা হচ্ছে…')}</div>}

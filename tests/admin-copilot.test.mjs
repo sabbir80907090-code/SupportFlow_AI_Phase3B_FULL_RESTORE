@@ -15,7 +15,7 @@ try{
  if(error?.code!=='ERR_MODULE_NOT_FOUND')throw error;
  helpers=await import('../lib/admin-copilot.ts');
 }
-const {canUseCopilot,normalizeIdentifier,isRecipientIdentifier,parseIntent,phoneVariants,signApproval,readApproval,isOutOfStock}=helpers;
+const {canUseCopilot,normalizeIdentifier,isRecipientIdentifier,recognizeOrderCount,formatOrderCount,parseIntent,phoneVariants,signApproval,readApproval,isOutOfStock}=helpers;
 const businessId='11111111-1111-4111-8111-111111111111';
 const userId='22222222-2222-4222-8222-222222222222';
 const conversationId='33333333-3333-4333-8333-333333333333';
@@ -51,4 +51,30 @@ test('copilot UI requires explicit confirmation of currently selected signed pre
  assert.match(s,/chosen.filter\(t=>available\(t,Date.now\(\)\)\)/);
  assert.match(s,/ask\(\{action:'approve',tokens\}\)/);
  assert.match(s,/dialog.current/);
+});
+
+test('ordinary natural-language order counts work in English, Bangla and mixed commands',()=>{
+ for(const cmd of ['How many orders are there?','Total orders','count all my orders','কয় টা order আছে','কয়টা order আছে?','আমার মোট অর্ডার কতটি','koyta order ache'])assert.equal(recognizeOrderCount(cmd)?.status,'all',cmd);
+ assert.deepEqual(recognizeOrderCount('কয় টা order আছে'),{status:'all',language:'bn'});
+ assert.deepEqual(recognizeOrderCount('How many orders are there?'),{status:'all',language:'en'});
+});
+test('order counts understand verified status aliases, not delivered status',()=>{
+ for(const [cmd,status] of [['How many pending orders?', 'pending'],['কনফার্ম অর্ডার কয়টা আছে','confirmed'],['কয়টি বাতিল order আছে','cancelled'],['How many rejected orders?', 'rejected'],['number of approved orders','confirmed']])assert.equal(recognizeOrderCount(cmd)?.status,status,cmd);
+});
+test('unsupported filters, ambiguous status, other tasks and malicious text do not silently become counts',()=>{
+ for(const cmd of ['How many orders today?', 'কয়টা order আছে আজ', 'how many orders for #123456', 'how many orders for shoes', 'How many delivered orders?', 'how many pending and confirmed orders', 'tell customer 123 how many orders', 'show all orders', 'count orders; drop table orders', 'how many stock-out orders', 'how many customers'])assert.equal(recognizeOrderCount(cmd),null,cmd);
+});
+test('count reply is grounded in validated database integer, including zero',()=>{
+ assert.equal(formatOrderCount({status:'all',language:'bn'},7),'আপনার এই Workspace-এ মোট ৭টি অর্ডার আছে।');
+ assert.equal(formatOrderCount({status:'pending',language:'en'},1),'Your workspace has 1 pending order.');
+ assert.equal(formatOrderCount({status:'cancelled',language:'en'},0),'Your workspace has 0 cancelled orders.');
+ for(const count of [NaN,-1,0.5,Infinity,null])assert.throws(()=>formatOrderCount({status:'all',language:'en'},count));
+});
+test('order count path uses authenticated RLS client and exact HEAD count before any configured AI provider',()=>{
+ const s=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
+ const block=s.slice(s.indexOf('const question=recognizeOrderCount'),s.indexOf('let intent;try{intent=await interpretCommand'));
+ assert.match(block,/ctx.userDb.from\('orders'\).select\('id',\{count:'exact',head:true\}\).eq\('business_id',ctx.businessId\)/);
+ assert.match(block,/query.eq\('status',question.status\)/);
+ assert.match(block,/error\|\|typeof count!=='number'/);
+ assert.doesNotMatch(block,/\.insert\(|\.update\(|\.delete\(|\.rpc\(|interpretCommand/);
 });
