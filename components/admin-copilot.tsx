@@ -1,16 +1,57 @@
 'use client';
-import {useRef,useState} from 'react';
-import {Bot,Send,ShieldCheck,LoaderCircle,AlertTriangle} from 'lucide-react';
+
+import {useEffect,useRef,useState} from 'react';
+import {AlertCircle,ArrowRight,Bot,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,Plus,Send,ShieldCheck,X} from 'lucide-react';
 import {getSupabase} from '@/lib/supabase';
-type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null};
+
+type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
-type Turn={role:'admin'|'assistant';text:string};
-const samples=['Find confirmed orders with out-of-stock products','এই #1000000 নম্বর অর্ডারের কাস্টমারকে বলো: দুঃখিত, আপনার প্রোডাক্টটি শেষ হয়ে গেছে।'];
-export function AdminCopilot({businessId}:{businessId:string}){
- const [turns,setTurns]=useState<Turn[]>([]),[command,setCommand]=useState(''),[targets,setTargets]=useState<Target[]>([]);
- const [selected,setSelected]=useState<string[]>([]),[single,setSingle]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[results,setResults]=useState<Result[]>([]);
- const lock=useRef(false);
- const [stockContext,setStockContext]=useState(false);
+type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
+type Preview={reply:string;targets:Target[];single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft';summary?:ScanSummary};
+type Turn={role:'admin';text:string}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
+type Request={action:'preview';command:string;stockContext:boolean}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string};
+const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-sm font-semibold text-ink hover:border-brand hover:bg-canvas disabled:opacity-50';
+const primary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50';
+const field='w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-base text-ink outline-none focus:border-brand';
+const panel='rounded-2xl border border-line bg-panel';
+const accepted=(r:Result)=>['queued','claimed','sent'].includes(r.status);
+const available=(t:Target,now:number)=>Boolean(t.token)&&(!t.expiresAt||t.expiresAt>now);
+
+export function AdminCopilot({businessId,onOpenInbox}:{businessId:string;onOpenInbox:()=>void}){
+ const [language,setLanguage]=useState<'bn'|'en'>('en');
+ const [noticeLanguage,setNoticeLanguage]=useState<'bn'|'en'>('bn');
+ const tr=(en:string,bn:string)=>language==='bn'?bn:en;
+ const number=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-US');
+ const [turns,setTurns]=useState<Turn[]>([]),[command,setCommand]=useState(''),[preview,setPreview]=useState<Preview|null>(null);
+ const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState<'preview'|'approve'|null>(null),[error,setError]=useState('');
+ const [results,setResults]=useState<Result[]>([]),[stockContext,setStockContext]=useState(false),[guided,setGuided]=useState(false);
+ const [identifier,setIdentifier]=useState(''),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[now,setNow]=useState(0);
+ const [lastRequest,setLastRequest]=useState<{request:Request;label:string}|null>(null);
+ const [approvalUncertain,setApprovalUncertain]=useState(false);
+ const lock=useRef(false),dialog=useRef<HTMLDialogElement>(null),composer=useRef<HTMLTextAreaElement>(null),guidedInput=useRef<HTMLInputElement>(null),latest=useRef<HTMLDivElement>(null);
+ const targets=preview?.targets??[];
+ const eligible=targets.filter(t=>available(t,now)&&!results.some(r=>r.id===t.id));
+ const chosen=eligible.filter(t=>selected.includes(t.id));
+ const expired=targets.some(t=>Boolean(t.token)&&!available(t,now)&&!results.some(r=>r.id===t.id));
+ const expires=eligible.reduce((min,t)=>Math.min(min,t.expiresAt??Infinity),Infinity);
+ const pending=targets.some(t=>Boolean(t.token)&&!results.some(r=>r.id===t.id));
+ useEffect(()=>{
+  if(!pending)return;
+  const timer=window.setInterval(()=>setNow(Date.now()),1000);
+  return ()=>window.clearInterval(timer);
+ },[pending]);
+ useEffect(()=>{
+  if(turns.length)latest.current?.scrollIntoView({block:'nearest'});
+ },[turns,busy]);
+ useEffect(()=>{
+  if(guided)guidedInput.current?.focus();
+ },[guided]);
+ useEffect(()=>{
+  const d=dialog.current;
+  if(!d)return;
+  if(confirming&&!d.open)d.showModal();
+  else if(!confirming&&d.open)d.close();
+ },[confirming]);
  async function ask(payload:object){
   const sb=getSupabase();if(!sb)throw Error('Workspace unavailable.');
   const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in again.');
@@ -19,45 +60,147 @@ export function AdminCopilot({businessId}:{businessId:string}){
   if(!res.ok||!data)throw Error(data?.error??'Request failed. Check Inbox before retrying.');
   return data;
  }
- async function run(text:string,action:'preview'|'scan'|'stock-notices'='preview'){
-  if(lock.current||!text.trim())return;
-  lock.current=true;setBusy(true);setError('');setTargets([]);setSelected([]);setResults([]);
-  setTurns(prev=>[...prev,{role:'admin',text}]);setCommand('');
-  try{
-   const data=await ask({action,command:text,stockContext});
-   setTurns(prev=>[...prev,{role:'assistant',text:data.reply}]);setTargets(data.targets??[]);setSingle(data.single===true);setStockContext(data.stockContext===true);
-  }catch(e){setError(e instanceof Error?e.message:'Request failed.')}finally{lock.current=false;setBusy(false)}
+ function mayDiscard(){
+  if(approvalUncertain)return window.confirm(tr('Check Inbox before creating a new draft: the last request may already have been queued. Continue?','নতুন খসড়া করার আগে Inbox দেখুন। আগের মেসেজটি পাঠানোর তালিকায় থাকতে পারে। তবু এগোবেন?'));
+  if(eligible.length)return window.confirm(tr('Discard the unsent message preview?','আগের না-পাঠানো মেসেজের খসড়া বাতিল করবেন?'));
+  return true;
  }
- function toggle(id:string){setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):single?[id]:[...prev,id]);}
+ async function run(request:Request,label:string){
+  if(lock.current||!mayDiscard())return;
+  lock.current=true;setBusy('preview');setError('');setPreview(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
+  setLastRequest({request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
+  try{
+   const data=await ask(request) as Preview;
+   setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);
+  }catch(e){
+   setError(e instanceof Error?e.message:'Request failed.');
+  }finally{lock.current=false;setBusy(null);}
+ }
+ function quick(action:'scan'|'stock-notices'){
+  const label=action==='scan'?tr('Find confirmed stock-out orders','স্টক শেষ হওয়া অর্ডার খুঁজুন'):tr('Prepare stock-out messages','স্টক শেষের মেসেজ তৈরি করুন');
+  void run({action,language:noticeLanguage},label);
+ }
+ function reset(){
+  if(lock.current||!mayDiscard())return;
+  setTurns([]);setPreview(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
+ }
+ function toggle(id:string){setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):preview?.single?[id]:[...prev,id]);}
  async function approve(){
-  if(lock.current||!selected.length)return;
-  const tokens=targets.filter(t=>selected.includes(t.id)&&t.token).map(t=>t.token);
-  if(!tokens.length||!window.confirm('Queue '+tokens.length+' selected message(s)? This manual reply can pause customer AI and assign the conversation to you.'))return;
-  lock.current=true;setBusy(true);setError('');
+  if(lock.current||!confirming||!chosen.length||chosen.length!==selected.length)return;
+  // Send only the signed, currently selected previews; the server rechecks every approval.
+  const tokens=chosen.filter(t=>available(t,Date.now())).map(t=>t.token!);
+  if(tokens.length!==chosen.length){setConfirming(false);setNow(Date.now());return;}
+  setConfirming(false);lock.current=true;setBusy('approve');setError('');
   try{
    const data=await ask({action:'approve',tokens});
-   setResults(data.results??[]);setSelected([]);
-   const queued=(data.results??[]).filter((r:Result)=>['queued','claimed','sent'].includes(r.status)).length;
-   setTurns(prev=>[...prev,{role:'assistant',text:queued+' message request(s) accepted or already in outbox. Check Inbox to verify actual delivery. Other results require review.'}]);
-  }catch(e){setError(e instanceof Error?e.message:'Queueing unconfirmed. Check Inbox before retrying.')}finally{lock.current=false;setBusy(false)}
+   const returned:Result[]=data.results??[];
+   setResults(prev=>[...prev,...returned]);setSelected([]);
+   setApprovalUncertain(returned.length!==tokens.length||returned.some(r=>!accepted(r)));
+   setTurns(prev=>[...prev,{role:'assistant',results:returned}]);
+  }catch(e){setApprovalUncertain(true);setError(e instanceof Error?e.message:'Queueing unconfirmed. Check Inbox before retrying.');}
+  finally{lock.current=false;setBusy(null);}
  }
- return <section className="mx-auto max-w-4xl space-y-4">
-  <div className="rounded-2xl border border-line bg-panel p-4 sm:p-6">
-   <div className="flex items-center gap-3"><span className="rounded-xl bg-brand/10 p-3 text-brand"><Bot size={26}/></span><div><h4 className="text-lg font-bold text-ink">Your business AI assistant</h4><p className="text-sm text-subtle">Private to workspace owners and admins</p></div></div>
-   <p className="mt-3 text-sm text-subtle">Ask in Bangla or English. Find confirmed stock-out orders or prepare a message for a specific customer. Nothing is sent until you approve the exact recipient and message.</p>
-   <div className="mt-4 flex flex-wrap gap-2"><button className="rounded-xl border border-line px-3 py-2 text-sm hover:border-brand" disabled={busy} onClick={()=>void run('Find confirmed stock-out orders','scan')}>Find stock-out orders</button><button className="rounded-xl border border-line px-3 py-2 text-sm hover:border-brand" disabled={busy} onClick={()=>void run('Prepare stock-out notifications','stock-notices')}>Prepare stock-out notifications</button></div>
-   {!turns.length&&<div className="mt-4 space-y-2">{samples.map(s=><button key={s} disabled={busy} className="block w-full rounded-xl bg-canvas p-3 text-left text-sm text-ink hover:text-brand" onClick={()=>setCommand(s)}>{s}</button>)}</div>}
+ function status(r:Result){
+  if(r.status==='sent')return tr('Sent (outbox confirmed)','পাঠানো হয়েছে (Outbox নিশ্চিত করেছে)');
+  if(r.status==='queued')return tr('Queued · not yet delivered','পাঠানোর তালিকায় · এখনো ডেলিভারি হয়নি');
+  if(r.status==='claimed')return tr('Sending · delivery not confirmed','পাঠানো হচ্ছে · ডেলিভারি নিশ্চিত নয়');
+  return tr('Needs review · check Inbox','যাচাই প্রয়োজন · Inbox দেখুন');
+ }
+ function blockedReason(t:Target){
+  return t.blocked==='Assigned to another teammate'?tr('Assigned to another teammate','এই চ্যাট অন্য টিম সদস্যের দায়িত্বে আছে'):t.blocked==='Unsupported channel'?tr('Unsupported channel','এই চ্যানেলে পাঠানো যাবে না'):t.blocked??tr('No sendable preview','পাঠানোর উপযোগী খসড়া নেই');
+ }
+ function summaryText(p:Preview){
+  if(p.kind==='message')return p.targets.length?tr('I found the matching conversation. Select the correct customer and review the message.','মিলে যাওয়া চ্যাট পেয়েছি। সঠিক কাস্টমার নির্বাচন করে মেসেজটি দেখুন।'):tr('No matching conversation found. Check the phone or order number and try again.','এই নম্বরের কোনো যাচাইকৃত চ্যাট পাওয়া যায়নি। ফোন বা অর্ডার নম্বর দেখে আবার চেষ্টা করুন।');
+  if(p.summary){const n=p.summary.matchedConversations;return n?tr('Found '+number(n)+' verified stock-out conversation(s).',number(n)+'টি যাচাইকৃত স্টক শেষ হওয়া অর্ডারের চ্যাট পাওয়া গেছে।'):tr('No verified stock-out conversations found in this scan.','এই অনুসন্ধানে কোনো যাচাইকৃত স্টক শেষ হওয়া চ্যাট পাওয়া যায়নি।');}
+  return p.reply;
+ }
+ function scanDetails(s:ScanSummary){
+  return <div className="mt-3 space-y-3">
+   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    {[[number(s.checked),tr('Orders checked','অর্ডার দেখা হয়েছে')],[number(s.matchedConversations),tr('Matching chats','মিলে যাওয়া চ্যাট')],[number(s.unverifiedLinks+s.unknownStock),tr('Need manual review','নিজে যাচাই করুন')]].map(([value,label])=><div key={label} className="min-w-0 rounded-xl border border-line bg-canvas px-3 py-2.5"><p className="text-xl font-bold tabular-nums text-ink">{value}</p><p className="text-xs leading-5 text-subtle">{label}</p></div>)}
+   </div>
+   {(s.unverifiedLinks>0||s.unknownStock>0||s.olderOrders||s.limitReached)&&<div className="flex items-start gap-2 rounded-xl bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"><AlertCircle size={18} className="mt-0.5 shrink-0"/><div>{s.unverifiedLinks>0&&<p>{tr(number(s.unverifiedLinks)+' order links could not be verified.',number(s.unverifiedLinks)+'টি অর্ডারের সাথে প্রোডাক্ট বা চ্যাটের সংযোগ যাচাই করা যায়নি।')}</p>}{s.unknownStock>0&&<p>{tr(number(s.unknownStock)+' stock quantities are unknown.',number(s.unknownStock)+'টি অর্ডারের স্টক তথ্য অজানা।')}</p>}{(s.olderOrders||s.limitReached)&&<p>{tr('More matches may exist outside this result.','এই ফলাফলের বাইরে আরও মিল থাকতে পারে।')}</p>}</div></div>}
+   <details className="text-xs leading-5 text-subtle"><summary className="cursor-pointer font-semibold">{tr('Scan limits','অনুসন্ধানের সীমা')}</summary><p className="mt-1">{tr('Up to 200 recent confirmed orders and 20 distinct conversations. Confirmed does not mean undelivered. Check older and fulfilled orders manually.','সর্বশেষ সর্বোচ্চ ২০০টি কনফার্ম অর্ডার ও ২০টি আলাদা চ্যাট দেখা হয়। কনফার্ম মানেই ডেলিভারি হয়নি এমন নয়। পুরোনো ও ডেলিভারি হওয়া অর্ডার নিজে যাচাই করুন।')}</p></details>
+  </div>;
+ }
+ function errorText(){
+  if(language==='en')return error;
+  if(error.includes('expired or invalid'))return 'খসড়ার মেয়াদ শেষ হয়েছে বা আর বৈধ নেই। নতুন প্রিভিউ তৈরি করুন। আগে পাঠানোর চেষ্টা করে থাকলে Inbox যাচাই করুন।';
+  if(error.includes('Configure an enabled AI'))return 'AI setup থেকে একটি AI মডেল চালু করুন। চাইলে নম্বর দিয়ে মেসেজ তৈরির সুবিধা ব্যবহার করুন।';
+  if(error.includes('AI could not interpret'))return 'নির্দেশটি বোঝা যায়নি। একটি নির্দিষ্ট নম্বর ও কী বলতে হবে লিখুন।';
+  if(error.includes('valid phone'))return 'সঠিক ফোন নম্বর বা #অর্ডার নম্বর এবং মেসেজ লিখুন।';
+  if(error.includes('Too many matches'))return 'অনেকগুলো চ্যাট মিলেছে। নির্দিষ্ট #অর্ডার নম্বর ব্যবহার করুন।';
+  if(error.includes('access required')||error.includes('Sign in again'))return 'অনুগ্রহ করে Owner বা Admin অ্যাকাউন্টে আবার লগইন করুন।';
+  return tr(error,'কাজটি সম্পন্ন করা যায়নি। নিচের বিস্তারিত দেখুন।');
+ }
+ const quickActions=[
+  {icon:PackageSearch,label:tr('Find stock-outs','স্টক শেষের অর্ডার'),detail:tr('Find confirmed orders with no stock','কোন অর্ডারের পণ্য শেষ, দেখুন'),fn:()=>quick('scan')},
+  {icon:MessageSquare,label:tr('Message a customer','কাস্টমারকে মেসেজ'),detail:tr('Use a phone or order number','ফোন বা অর্ডার নম্বর দিয়ে'),fn:()=>setGuided(v=>!v)},
+  {icon:Send,label:tr('Notify stock-outs','স্টক শেষের নোটিফিকেশন'),detail:tr('Prepare notices for review','একাধিক কাস্টমারের খসড়া তৈরি'),fn:()=>quick('stock-notices')}
+ ];
+ return <section lang={language} className="copilot-section mx-auto flex w-full max-w-5xl min-h-0 min-w-0 flex-1 flex-col gap-2 md:gap-3">
+  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
+   <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:h-10 sm:w-10"><ShieldCheck size={19}/></span><div className="min-w-0"><p className="text-xs font-semibold text-ink sm:text-sm">{tr('Private assistant','ব্যক্তিগত সহকারী')}</p><p className="hidden text-xs text-subtle sm:block">{tr('Owner and Admin','Owner ও Admin')}</p></div></div>
+   <div className="flex flex-wrap items-center gap-2"><button type="button" className={secondary} onClick={()=>setLanguage(v=>v==='bn'?'en':'bn')} aria-label={tr('Switch to Bangla','Switch to English')}><Globe size={16}/>{tr('বাংলা','English')}</button><button type="button" className={secondary} disabled={Boolean(busy)} onClick={reset}><Plus size={18}/>{tr('New chat','নতুন চ্যাট')}</button></div>
   </div>
-  <div role="log" aria-live="polite" className="space-y-3">{turns.map((t,i)=><div key={i} className={'flex '+(t.role==='admin'?'justify-end':'justify-start')}><div className={'max-w-[95%] whitespace-pre-wrap break-words rounded-2xl p-4 text-sm '+(t.role==='admin'?'bg-brand text-white':'border border-line bg-panel text-ink')}><p className="mb-1 text-xs font-semibold opacity-80">{t.role==='admin'?'You':'AI Copilot'}</p>{t.text}</div></div>)}</div>
-  {targets.length>0&&<div className="space-y-3 rounded-2xl border border-line bg-panel p-4 sm:p-5"><h4 className="font-bold text-ink">Review recipients ({targets.length})</h4><p className="text-xs text-subtle">{single?'If multiple conversations match, choose exactly one.':'Select only customers you intend to contact. Confirmed order does not prove it is undelivered.'} Approval expires after 10 minutes.</p>
-   {targets.map(t=>{const result=results.find(r=>r.id===t.id);return <div key={t.id} className="space-y-2 rounded-xl border border-line p-3"><label className="flex items-start gap-3"><input type={single?'radio':'checkbox'} name="copilot-recipient" checked={selected.includes(t.id)} disabled={busy||!t.token||Boolean(result)} onChange={()=>toggle(t.id)} className="mt-1"/><span className="min-w-0 flex-1"><strong className="block break-words">{t.name}</strong><span className="block break-all text-xs text-subtle">{t.channel} · {t.recipient}</span>{t.label&&<span className="block break-words text-sm text-brand">{t.label}</span>}</span></label>
-   {t.text&&<p className="whitespace-pre-wrap break-words rounded-lg bg-canvas p-3 text-sm">{t.text}</p>}
-   {t.blocked&&<p className="text-xs text-amber-600">{t.blocked}</p>}
-   {!t.token&&!t.blocked&&<p className="text-xs text-subtle">No sendable message preview.</p>}
-   {result&&<p role="status" className="text-sm font-semibold">{result.status==='needs_check'?'Needs review: '+result.error:result.status==='sent'?'Sent (outbox confirmed)':result.status==='needs_review'?'Delivery needs review':result.status==='claimed'?'Sending…':'Queued — not yet delivered'}</p>}</div>})}
-   {targets.some(t=>t.token)&&<button className="min-h-11 w-full rounded-xl bg-brand px-4 py-3 font-semibold text-white disabled:opacity-50" disabled={busy||selected.length===0} onClick={()=>void approve()}>Approve & queue {selected.length} message(s)</button>}
-  </div>}
-  {error&&<p role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-panel p-3 text-sm text-rose-500"><AlertTriangle size={18}/>{error}</p>}
-  <form className="rounded-2xl border border-line bg-panel p-3 sm:p-4" onSubmit={e=>{e.preventDefault();void run(command)}}><label className="sr-only" htmlFor="copilot-command">Admin command</label><textarea id="copilot-command" maxLength={1600} rows={3} value={command} onChange={e=>setCommand(e.target.value)} placeholder="AI-কে নির্দেশ দিন…" className="w-full resize-y rounded-xl border border-line bg-canvas p-3 text-sm text-ink outline-none focus:border-brand" disabled={busy}/><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><p className="flex max-w-sm items-start gap-2 text-xs text-subtle"><ShieldCheck size={16} className="shrink-0"/>Commands may be processed by your configured AI provider. Don't enter credentials.</p><button type="submit" className="flex min-h-11 items-center gap-2 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={busy||!command.trim()}>{busy?<LoaderCircle size={16} className="animate-spin"/>:<Send size={16}/>} {busy?'Working…':'Ask Copilot'}</button></div></form>
- </section>
+  <div className="copilot-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-2 sm:space-y-4 md:px-1">
+   <div className={panel+' p-3 sm:p-4'}>
+    {!turns.length&&!guided&&<><h4 className="text-xl font-bold leading-snug text-ink">{tr('What can I help you with?','আজ কী করতে চান?')}</h4><p className="mt-1.5 text-sm leading-6 text-subtle">{tr('Ask in Bangla or English, or choose a task. Messages require your approval.','বাংলা বা ইংরেজিতে নির্দেশ দিন, অথবা একটি কাজ বেছে নিন। মেসেজ পাঠাতে আপনার অনুমতি লাগবে।')}</p></>}
+    <div className={'grid gap-2 sm:grid-cols-3 '+(!turns.length&&!guided?'mt-4':'')}>
+     {quickActions.map(({icon:Icon,label,detail,fn})=><button key={label} type="button" disabled={Boolean(busy)} onClick={fn} className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl border border-line bg-canvas px-3 py-2.5 sm:min-h-14 sm:p-3 text-left hover:border-brand hover:bg-brand/5"><Icon size={20} className="shrink-0 text-brand"/><span className="min-w-0 flex-1"><span className="block text-sm font-bold leading-5 text-ink">{label}</span>{!turns.length&&<span className="mt-1 hidden text-xs leading-5 text-subtle sm:block">{detail}</span>}</span><ArrowRight size={15} className="hidden shrink-0 text-subtle lg:block"/></button>)}
+    </div>
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-subtle"><label htmlFor="notice-language">{tr('Stock-out message language','স্টক শেষের মেসেজের ভাষা')}</label><select id="notice-language" value={noticeLanguage} disabled={Boolean(busy)} onChange={e=>setNoticeLanguage(e.target.value==='en'?'en':'bn')} className="min-h-11 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold text-ink"><option value="bn">বাংলা</option><option value="en">English</option></select></div>
+    {guided&&<form className="mt-4 space-y-3 border-t border-line pt-4" onSubmit={e=>{e.preventDefault();void run({action:'message-preview',identifier,text:message},tr('Message customer ','কাস্টমারকে মেসেজ: ')+identifier+'\n'+message);}}>
+     <div className="flex items-center justify-between gap-2"><h4 className="font-bold">{tr('Create a customer message','কাস্টমারের মেসেজ তৈরি করুন')}</h4><button type="button" aria-label={tr('Close message form','মেসেজ ফর্ম বন্ধ করুন')} className={secondary} onClick={()=>setGuided(false)}><X size={17}/></button></div>
+     <label className="block text-sm font-semibold">{tr('Phone or order number','ফোন বা অর্ডার নম্বর')}<input ref={guidedInput} required maxLength={40} value={identifier} onChange={e=>setIdentifier(e.target.value)} placeholder={tr('e.g. 01XXXXXXXXX or #123456','যেমন 01XXXXXXXXX বা #123456')} className={field+' mt-1.5'}/></label>
+     <label className="block text-sm font-semibold">{tr('What should the customer hear?','কাস্টমারকে কী বলতে চান?')}<textarea required maxLength={2000} rows={3} value={message} onChange={e=>setMessage(e.target.value)} placeholder={tr('Write the message here…','এখানে মেসেজ লিখুন…')} className={field+' mt-1.5 resize-y'}/></label>
+     <p className="text-xs leading-5 text-subtle">{tr('Your exact message is kept. No AI model is needed for this task.','আপনার লেখা মেসেজ অপরিবর্তিত থাকবে। এই কাজের জন্য AI মডেল প্রয়োজন নেই।')}</p>
+     <button type="submit" disabled={Boolean(busy)||!identifier.trim()||!message.trim()} className={primary+' w-full sm:w-auto'}>{tr('Find customer & preview','কাস্টমার খুঁজে প্রিভিউ দেখুন')}<ArrowRight size={17}/></button>
+    </form>}
+   </div>
+   <div role="log" aria-live="polite" aria-label={tr('Chat history','চ্যাটের ইতিহাস')} className="space-y-3">
+    {turns.map((t,i)=><div key={i} ref={i===turns.length-1?latest:undefined} className={'flex min-w-0 gap-2 '+(t.role==='admin'?'justify-end':'items-start')}>
+     {t.role==='assistant'&&<span className="mt-1 hidden h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:grid"><Bot size={17}/></span>}
+     <div className={'min-w-0 max-w-[96%] rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[88%] '+(t.role==='admin'?'bg-brand text-white dark:text-slate-950':'border border-line bg-panel text-ink')}>
+      <p className="mb-1 text-xs font-bold opacity-80">{t.role==='admin'?tr('You','আপনি'):'AI Copilot'}</p>
+      {t.role==='admin'?<p className="whitespace-pre-wrap break-words">{t.text}</p>:'preview' in t?<><p className="whitespace-pre-wrap break-words">{summaryText(t.preview)}</p>{t.preview.summary&&scanDetails(t.preview.summary)}</>:<><p>{tr(number(t.results.filter(accepted).length)+' request(s) accepted or already in outbox.',number(t.results.filter(accepted).length)+'টি মেসেজের অনুরোধ গ্রহণ করা হয়েছে বা Outbox-এ আছে।')}</p>{t.results.some(r=>!accepted(r))&&<p>{tr('Some requests need review.','কিছু মেসেজের অনুরোধ যাচাই করতে হবে।')}</p>}<p className="mt-1 text-subtle">{tr('Check Inbox to verify actual delivery.','বাস্তবে মেসেজ পৌঁছেছে কি না Inbox-এ দেখুন।')}</p></>}
+     </div>
+    </div>)}
+    {busy==='preview'&&<div role="status" className="flex items-center gap-2 px-3 py-2 text-sm text-subtle"><LoaderCircle size={18} className="animate-spin text-brand"/>{tr('Checking your request…','আপনার নির্দেশ যাচাই করা হচ্ছে…')}</div>}
+   </div>
+   {preview?.kind==='stock-scan'&&targets.length>0&&<div className="flex justify-start"><button type="button" className={primary} disabled={Boolean(busy)} onClick={()=>quick('stock-notices')}><MessageSquare size={17}/>{tr('Prepare messages for these stock-outs','স্টক শেষের মেসেজের খসড়া তৈরি করুন')}</button></div>}
+   {targets.length>0&&<div className={panel+' space-y-3 p-3 sm:p-4'}>
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="font-bold text-ink">{preview?.kind==='stock-scan'?tr('Matching conversations','মিলে যাওয়া চ্যাট'):tr('Review customers and messages','কাস্টমার ও মেসেজ যাচাই করুন')} ({number(targets.length)})</h4><p className="mt-1 text-sm leading-5 text-subtle">{preview?.kind==='stock-scan'?tr('No message has been prepared.','এখনো কোনো মেসেজ তৈরি হয়নি।'):preview?.single?tr('Choose exactly one customer.','একজন সঠিক কাস্টমার বেছে নিন।'):tr('Select the customers you intend to contact.','যাদের মেসেজ দিতে চান তাদের বেছে নিন।')}</p></div>
+     {!preview?.single&&eligible.length>0&&<button type="button" disabled={Boolean(busy)||approvalUncertain} className={secondary} onClick={()=>setSelected(chosen.length===eligible.length?[]:eligible.map(t=>t.id))}>{chosen.length===eligible.length?tr('Clear selection','নির্বাচন বাতিল'):tr('Select all available','পাঠানো যাবে এমন সবাই')}</button>}
+    </div>
+    <div className="space-y-2">
+    {targets.map(t=>{const result=results.find(r=>r.id===t.id),checked=selected.includes(t.id),selectable=preview?.kind!=='stock-scan';return <div key={t.id} className={'space-y-2 rounded-xl border p-3 '+(checked&&!result?'border-brand bg-brand/5':'border-line bg-canvas')}>
+     <label className="flex min-h-11 items-start gap-3">
+      {selectable&&<input type={preview?.single?'radio':'checkbox'} name="copilot-recipient" aria-label={t.name} checked={checked&&!result&&available(t,now)} disabled={Boolean(busy)||!available(t,now)||Boolean(result)||approvalUncertain} onChange={()=>toggle(t.id)} className="mt-1 h-5 w-5 shrink-0 accent-brand"/>}
+      <span className="min-w-0 flex-1"><strong className="block break-words font-semibold">{t.name}</strong><span className="mt-0.5 block break-all text-xs leading-5 text-subtle">{t.channel} · {t.recipient}</span>{t.label&&<span className="mt-1 block break-words text-sm font-semibold text-brand">{t.label}</span>}</span>
+     </label>
+     {t.text&&<div className="rounded-lg border border-line bg-panel p-3"><div className="mb-1 flex flex-wrap items-center justify-between gap-1"><p className="text-xs font-semibold text-subtle">{tr('Message preview','মেসেজের প্রিভিউ')}</p>{preview?.kind==='message'&&t.token&&!result&&!approvalUncertain&&<button type="button" className="min-h-11 text-sm font-semibold text-brand hover:underline" disabled={Boolean(busy)} onClick={()=>{setIdentifier(t.id);setMessage(t.text);setGuided(true);guidedInput.current?.focus();}}>{tr('Edit draft','মেসেজ সম্পাদনা')}</button>}</div><p className="whitespace-pre-wrap break-words text-sm leading-6">{t.text}</p></div>}
+     {t.blocked||selectable&&!t.token?<p className="flex items-start gap-2 text-sm text-amber-800 dark:text-amber-200"><AlertCircle size={16} className="mt-0.5 shrink-0"/>{blockedReason(t)}</p>:null}
+     {result&&<div className={'flex items-start gap-2 text-sm font-semibold '+(accepted(result)?'text-emerald-700 dark:text-emerald-300':'text-amber-800 dark:text-amber-200')}>{accepted(result)?<CheckCircle2 size={18} className="shrink-0"/>:<AlertCircle size={18} className="shrink-0"/>}<span>{status(result)}{result.error&&<details className="mt-1 text-xs font-normal"><summary>{tr('Details','বিস্তারিত')}</summary>{result.error}</details>}</span></div>}
+    </div>})}
+    </div>
+    {eligible.length>0&&!approvalUncertain&&<div className="space-y-2 border-t border-line pt-3"><div className="flex flex-wrap items-center justify-between gap-2 text-xs text-subtle"><p>{number(chosen.length)} {tr('selected','জন নির্বাচিত')}</p>{Number.isFinite(expires)&&<p className="flex items-center gap-1"><Clock3 size={14}/>{tr('Preview valid for about ','প্রিভিউর মেয়াদ প্রায় ')}{number(Math.max(1,Math.ceil((expires-now)/60000)))} {tr('min','মিনিট')}</p>}</div><button type="button" className={primary+' w-full'} disabled={Boolean(busy)||chosen.length===0||chosen.length!==selected.length} onClick={()=>setConfirming(true)}><Check size={18}/>{tr('Review & approve','যাচাই ও অনুমোদন করুন')} ({number(chosen.length)})</button><p className="text-xs leading-5 text-subtle">{tr('Nothing is sent without your approval. Check that the orders are not already fulfilled.','আপনার অনুমতি ছাড়া কিছু পাঠানো হবে না। অর্ডারগুলো আগে ডেলিভারি হয়েছে কি না দেখে নিন।')}</p></div>}
+    {expired&&<div className="space-y-2 rounded-xl bg-amber-500/10 p-3 text-sm"><p>{tr('This preview has expired. Create a fresh preview after checking Inbox if you already attempted to approve.','এই প্রিভিউর মেয়াদ শেষ। আগে পাঠানোর চেষ্টা করে থাকলে Inbox দেখে নতুন প্রিভিউ তৈরি করুন।')}</p>{lastRequest&&!approvalUncertain&&<button type="button" className={secondary} disabled={Boolean(busy)} onClick={()=>void run(lastRequest.request,lastRequest.label)}>{tr('Refresh preview','নতুন প্রিভিউ তৈরি করুন')}</button>}</div>}
+    {(results.length>0||approvalUncertain)&&<button type="button" className={secondary+' w-full sm:w-auto'} onClick={onOpenInbox}><MessageSquare size={16}/>{tr('Open Inbox to check delivery','ডেলিভারি দেখতে Inbox খুলুন')}<ArrowRight size={16}/></button>}
+   </div>}
+   {error&&<div role="alert" className={panel+' space-y-2 p-3 sm:p-4'}><p className="flex items-start gap-2 text-sm font-semibold text-rose-700 dark:text-rose-300"><AlertCircle size={18} className="shrink-0"/>{errorText()}</p>{language==='bn'&&<details className="text-xs text-subtle"><summary>{tr('Details','বিস্তারিত')}</summary>{error}</details>}{approvalUncertain?<p className="text-sm text-subtle">{tr('Do not create another message until you check Inbox; the previous request may already be queued.','আগের মেসেজ পাঠানোর তালিকায় থাকতে পারে। Inbox না দেখে আবার মেসেজ তৈরি করবেন না।')}</p>:lastRequest&&<button type="button" className={secondary} disabled={Boolean(busy)} onClick={()=>void run(lastRequest.request,lastRequest.label)}>{tr('Try again','আবার চেষ্টা করুন')}</button>}</div>}
+  </div>
+  <form className={panel+' copilot-composer shrink-0 p-3 sm:p-4 shadow-soft'} onSubmit={e=>{e.preventDefault();if(command.trim())void run({action:'preview',command,stockContext},command);}}>
+   <div className="mb-1 flex flex-wrap items-center justify-between gap-1"><label htmlFor="copilot-command" className="block text-sm font-bold">{tr('Ask AI Copilot','AI-কে নির্দেশ দিন')}</label>
+   {!turns.length&&!guided&&<button type="button" className="flex min-h-11 items-center gap-1.5 text-left text-xs font-semibold text-brand hover:underline sm:text-sm" disabled={Boolean(busy)} onClick={()=>{setCommand(tr('Tell customer #ORDER_NUMBER: Sorry, your product is out of stock.','#অর্ডার_নম্বর-এর কাস্টমারকে বলো: দুঃখিত, আপনার প্রোডাক্ট শেষ হয়ে গেছে।'));composer.current?.focus();}}><Plus size={16} className="shrink-0"/>{tr('Use example','উদাহরণ দেখুন')}</button>}</div>
+   <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} placeholder={tr('e.g. Tell customer #123456 that their product is out of stock…','যেমন: #123456 অর্ডারের কাস্টমারকে বলো পণ্যটি শেষ…')} className={field+' resize-y'} disabled={Boolean(busy)}/>
+   <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="flex max-w-md items-start gap-1.5 text-xs leading-5 text-subtle"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand"/>{tr('Commands may be processed by your AI provider. Never enter passwords or API keys.','নির্দেশ AI প্রোভাইডারের কাছে যেতে পারে। পাসওয়ার্ড বা API key লিখবেন না।')}</p><button type="submit" className={primary+' shrink-0 sm:min-w-36'} disabled={Boolean(busy)||!command.trim()}>{busy?<LoaderCircle size={17} className="animate-spin"/>:<Send size={17}/>} {busy?tr('Working…','কাজ চলছে…'):tr('Ask Copilot','নির্দেশ দিন')}</button></div>
+  </form>
+  <dialog ref={dialog} aria-labelledby="copilot-confirm-title" onCancel={e=>{e.preventDefault();setConfirming(false);}} className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60">
+   {confirming&&<div className="space-y-4 p-4 sm:p-6"><div className="flex items-start gap-3"><span className="rounded-xl bg-brand/10 p-2.5 text-brand"><ShieldCheck size={24}/></span><div><h4 id="copilot-confirm-title" className="text-lg font-bold">{tr('Confirm selected messages','নির্বাচিত মেসেজ নিশ্চিত করুন')}</h4><p className="mt-1 text-sm text-subtle">{number(chosen.length)} {tr('selected conversation(s)','টি নির্বাচিত চ্যাট')}</p></div></div>
+    <div className="max-h-[40dvh] space-y-2 overflow-y-auto rounded-xl border border-line bg-canvas p-3">{chosen.map(t=><div key={t.id} className="border-b border-line pb-2 last:border-0 last:pb-0"><p className="break-words text-sm font-bold">{t.name} · {t.channel}</p><p className="break-all text-xs text-subtle">{t.recipient}</p><p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{t.text}</p></div>)}</div>
+    <p className="text-sm leading-6 text-subtle">{tr('This will queue the exact messages above. A manual reply may pause customer AI and assign the chat to you. Queueing is not proof of delivery.','ওপরের মেসেজগুলো পাঠানোর তালিকায় যোগ হবে। এতে কাস্টমার AI সাময়িক বন্ধ হতে পারে এবং চ্যাট আপনার দায়িত্বে আসতে পারে। তালিকায় যোগ হওয়া মানেই ডেলিভারি নয়।')}</p>
+    <div className="grid gap-2 sm:grid-cols-2"><button type="button" autoFocus className={secondary} onClick={()=>setConfirming(false)}>{tr('Cancel','বাতিল')}</button><button type="button" className={primary} disabled={Boolean(busy)||!chosen.length||chosen.length!==selected.length} onClick={()=>void approve()}><Send size={16}/>{tr('Approve & queue','অনুমোদন করে পাঠান')}</button></div></div>}
+  </dialog>
+ </section>;
 }

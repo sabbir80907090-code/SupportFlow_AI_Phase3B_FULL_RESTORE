@@ -7,6 +7,7 @@ export type StockEvidence={orderId:string;productId:string};
 export type Approval={businessId:string;userId:string;conversationId:string;channel:string;senderId:string;text:string;requestId:string;expiresAt:number;stock?:StockEvidence};
 export function validText(text:unknown,max=2000):text is string{return typeof text==='string'&&text.trim().length>0&&text.length<=max;}
 export function normalizeIdentifier(value:string){return value.replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim();}
+export function isRecipientIdentifier(identifier:string){return /^(?:#?[0-9]{1,20}|\+?[0-9][0-9 -]{5,22})$/.test(identifier)||UUID.test(identifier);}
 export function parseIntent(raw:string,command:string):Intent{
  const data=JSON.parse(raw) as Record<string,unknown>;
  if(!data||typeof data!=='object')throw Error('Invalid AI response');
@@ -14,7 +15,7 @@ export function parseIntent(raw:string,command:string):Intent{
  if(data.action==='message'){
   const identifier=typeof data.identifier==='string'?normalizeIdentifier(data.identifier):'';
   // An AI-generated or invented recipient can never reach the database.
-  if(!/^(?:#?[0-9]{1,20}|\+?[0-9][0-9 -]{5,22})$/.test(identifier)&&!UUID.test(identifier))throw Error('Invalid recipient identifier');
+  if(!isRecipientIdentifier(identifier))throw Error('Invalid recipient identifier');
   const supplied=normalizeIdentifier(command);
   const offset=supplied.indexOf(identifier);
   const before=offset>0?supplied[offset-1]:'';
