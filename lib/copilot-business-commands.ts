@@ -1,7 +1,7 @@
 // Deliberately bounded grammar. Unrecognized qualifiers must not trigger a mutation.
-export type BusinessTask='counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
-export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;language?:'bn'|'en'};
-export const READ_TASKS=new Set<BusinessTask>(['counts','report','history','knowledge-list','knowledge-files','product-list']);
+export type BusinessTask='counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'product-count'|'product-detail'|'customer-count'|'order-count'|'order-status'|'knowledge-count'|'knowledge-detail'|'conversation-count'|'message-count'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
+export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;language?:'bn'|'en';status?:'all'|'pending'|'confirmed'|'cancelled'|'rejected';filter?:'all'|'active'|'in-stock'|'out-of-stock'};
+export const READ_TASKS=new Set<BusinessTask>(['counts','report','history','knowledge-list','knowledge-files','product-list','product-count','product-detail','customer-count','order-count','order-status','knowledge-count','knowledge-detail','conversation-count','message-count']);
 export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  const s=raw.normalize('NFKC').replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim().replace(/[?।!]+$/,'').trim();
  const lower=s.toLowerCase();
@@ -27,6 +27,12 @@ export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  if(new RegExp('^'+intro+current+knowledge+'(?:-?(?:এ|তে|এর)| (?:এ|তে|এর))? '+current+which+'(?: (?:articles?|আর্টিকেল|তথ্য))? আছে$','i').test(q)
    ||/^(?:(?:show|list|display) (?:me )?(?:all )?knowledge(?: base)? articles|what articles are (?:saved|stored) in (?:the |my )?knowledge base)$/.test(q))return {task:'knowledge-list'};
 
+ // A common simple count needs no provider. A named workspace remains for
+ // the guarded AI read path, rather than silently discarding the name.
+ const customer='(?:customers?|কাস্টমার(?:গুলো|গুলি)?|গ্রাহক(?:গুলি|গুলো)?)';
+ const countSubject=(subject:string)=>new RegExp('^(?:(?:how many|total|count|number of) '+subject+'(?: (?:are there|do i have|do we have))?|(?:মোট )?'+subject+'(?: সংখ্যা| কত(?:\\s*(?:টি|টা))?| কয়(?:\\s*(?:টি|টা))?| কয়(?:\\s*(?:টি|টা))?)(?: আছে)?|(?:কয়|কয়|কত|কতো)\\s*(?:টি|টা)? '+subject+'(?: আছে)?)$','i').test(q);
+ if(countSubject(product))return {task:'product-count',filter:'all',language};
+ if(countSubject(customer))return {task:'customer-count',language};
  if(/^(?:(?:how many|total|count|number of) (?:customers|products|customers and products)(?: (?:are there|do i have))?|(?:মোট )?(?:customer|customers|product|products|কাস্টমার|প্রোডাক্ট|পণ্য)(?: সংখ্যা| কত(?:টি|টা)?| কয়(?:টি|টা)?| কয়(?:টি|টা)?)(?: আছে)?|(?:কয়টা|কয়টা|কতটা|কতটি) (?:customer|customers|product|products|কাস্টমার|প্রোডাক্ট|পণ্য)(?: আছে)?)$/i.test(s))return {task:'counts'};
  if(/^(?:sales|sales report|revenue|revenue report|order report|বিক্রির রিপোর্ট|সেলস রিপোর্ট|অর্ডার রিপোর্ট|মোট বিক্রি|মোট revenue)$/.test(lower))return {task:'report'};
  let m=s.match(/^(?:order report|sales report|revenue report|অর্ডার রিপোর্ট|সেলস রিপোর্ট)\s+(\d{4}-\d{2}-\d{2})\s+(?:to|থেকে)\s+(\d{4}-\d{2}-\d{2})$/i);

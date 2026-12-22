@@ -83,3 +83,38 @@ test('order count path uses authenticated RLS client and exact HEAD count before
  assert.match(block,/error\|\|typeof count!=='number'/);
  assert.doesNotMatch(block,/\.insert\(|\.update\(|\.delete\(|\.rpc\(|interpretCommand/);
 });
+
+test('AI business-read selection is constrained and preserves explicit workspace hints',()=>{
+ const command='কয় টি product আছে maxxn এ';
+ const intent=parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
+ assert.deepEqual(intent,{action:'business-read',tool:'product-count',filter:'all',workspace:'maxxn',language:'bn'});
+ assert.equal(parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:'MAXXN'}),command).workspace,'maxxn');
+ assert.equal(parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'in-stock',workspace:null}),'How many products are in stock?').workspace,null);
+ const opts={action:'business-read',tool:'product-count',filter:'all',workspace:null};
+ for(const bad of [
+  {...opts,tool:'knowledge-delete'},
+  {...opts,tool:'execute-sql'},
+  {...opts,businessId:'other'},
+  {...opts,sql:'select * from auth.users'},
+  {...opts,filter:'all tenants'},
+  {...opts,workspace:'invented'},
+  {...opts,workspace:'maxxx',text:'fake count 100'}
+ ])assert.throws(()=>parseIntent(JSON.stringify(bad),command));
+ assert.throws(()=>parseIntent(JSON.stringify({...opts,workspace:'product'}),command),/Conflicting workspace/);
+ assert.throws(()=>parseIntent(JSON.stringify(opts),'How many products today?'),/explicit start and end/);
+});
+
+test('AI read identifiers and date bounds must be explicitly supplied and validated',()=>{
+ const r={action:'business-read',tool:'order-status',workspace:null,identifier:'#100001'};
+ assert.equal(parseIntent(JSON.stringify(r),'What is status of #100001?').identifier,'#100001');
+ assert.throws(()=>parseIntent(JSON.stringify({...r,identifier:'#10000'}),'What is status of #100001?'));
+ assert.throws(()=>parseIntent(JSON.stringify({...r,identifier:'999'}),'What is status of #100001?'));
+ const product={action:'business-read',tool:'product-detail',workspace:null,identifier:'Blue Shoe'};
+ assert.equal(parseIntent(JSON.stringify(product),'Blue Shoe কত দাম?').identifier,'Blue Shoe');
+ assert.throws(()=>parseIntent(JSON.stringify({...product,identifier:'Red Shoe'}),'Blue Shoe কত দাম?'));
+ const count={action:'business-read',tool:'order-count',status:'confirmed',workspace:null,from:'2026-12-01',to:'2026-12-21'};
+ assert.equal(parseIntent(JSON.stringify(count),'How many confirmed orders from 2026-12-01 to 2026-12-21?').from,'2026-12-01');
+ assert.throws(()=>parseIntent(JSON.stringify({...count,to:'2026-12-22'}),'How many confirmed orders from 2026-12-01 to 2026-12-21?'));
+ assert.throws(()=>parseIntent(JSON.stringify({...count,from:undefined,to:undefined}),'How many confirmed orders from 2026-12-01 to 2026-12-21?'));
+ assert.throws(()=>parseIntent(JSON.stringify({...count,status:'delivered'}),'How many delivered orders?'));
+});

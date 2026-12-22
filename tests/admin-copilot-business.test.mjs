@@ -18,6 +18,7 @@ const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222
 const uuid=n=>'90000000-0000-4000-8000-'+String(n).padStart(12,'0');
 function setup(){
  const db={
+  businesses:[{id:A,business_id:A,name:'maxxn'},{id:B,business_id:B,name:'other'}],
   business_members:[{business_id:A,user_id:U,role:'admin'}],
   orders:[{id:uuid(1),business_id:A,order_number:'100001',product_details:'Shoe',status:'pending',currency:'BDT',total_amount:100,created_at:'2026-12-01T05:00:00Z'},{id:uuid(2),business_id:A,order_number:'100002',product_details:'Bag',status:'confirmed',currency:'BDT',total_amount:250,created_at:'2026-12-02T05:00:00Z'},{id:uuid(3),business_id:B,order_number:'200001',status:'confirmed',currency:'USD',total_amount:999,created_at:'2026-12-02T05:00:00Z'}],
   business_products:[{id:uuid(4),business_id:A,name:'Shoe',sku:'SHOE',currency:'BDT',price:100,stock_quantity:4,updated_at:'2026-11-01T00:00:00Z'},{id:uuid(5),business_id:B,name:'Foreign',price:999,stock_quantity:2,updated_at:'2026-11-01T00:00:00Z'}],
@@ -48,7 +49,8 @@ function setup(){
  return {ctx,db,calls};
 }
 test('bounded normalized Bengali and English commands: exact writes, no ambiguous ranges',()=>{
- assert.equal(recognizeBusinessCommand('মোট কাস্টমার কতটি আছে')?.task,'counts');
+ assert.equal(recognizeBusinessCommand('মোট কাস্টমার কতটি আছে')?.task,'customer-count');
+ assert.equal(recognizeBusinessCommand('কয় টি product আছে')?.task,'product-count');
  assert.deepEqual(recognizeBusinessCommand('cancel order #১০০০০১'),{task:'order-cancel',identifier:'100001'});
  assert.deepEqual(recognizeBusinessCommand('set stock of Shoe to 0'),{task:'stock',identifier:'Shoe',value:'0'});
  assert.equal(recognizeBusinessCommand('create order | 01700000001 | Shoe x 1 | 100 | BDT')?.task,'order-create');
@@ -232,7 +234,13 @@ test('POST checks real membership for every role and queues only a matching appr
   'next/server':{NextResponse:Response},
   '@supabase/supabase-js':{createClient:()=>client},
   '@/lib/support-telegram-connect':{db:()=>server},
-  '@/lib/admin-copilot-provider':{interpretCommand:()=>{throw Error('Provider not needed')}}
+  '@/lib/admin-copilot-provider':{interpretCommand:async(_db,_workspace,command)=>{
+   if(command==='কয় টি product আছে maxxn এ'||command==='কয় টি product আছে other এ')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
+   if(command==='Could you give me the total number of saved products, please?')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
+   if(command==='I need a catalog total for other workspace')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:'other'}),command);
+   if(command==='Tell me about Shoe')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-detail',identifier:'Shoe',workspace:null}),command);
+   throw Error('Provider not needed');
+  }}
  };
  const route={};
  const source=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
@@ -251,6 +259,17 @@ test('POST checks real membership for every role and queues only a matching appr
    const response=await post({action:'preview',command});
    assert.equal(response.status,200,command);assert.equal((await response.json()).kind,'business-read');
   }
+  const natural=await post({action:'preview',command:'কয় টি product আছে maxxn এ'});
+  assert.equal(natural.status,200);
+  const verified=await natural.json();assert.equal(verified.kind,'business-read');assert.match(verified.reply,/Workspace: maxxn/);assert.match(verified.reply,/১/);
+  const other=await post({action:'preview',command:'কয় টি product আছে other এ'});
+  assert.equal(other.status,200);const refusal=await other.json();assert.equal(refusal.kind,'clarify');assert.ok(!refusal.items);
+  const aiNatural=await post({action:'preview',command:'Could you give me the total number of saved products, please?'});
+  assert.equal(aiNatural.status,200);assert.equal((await aiNatural.json()).kind,'business-read');
+  const aiOther=await post({action:'preview',command:'I need a catalog total for other workspace'});
+  assert.equal(aiOther.status,200);assert.equal((await aiOther.json()).kind,'clarify');
+  const detail=await post({action:'preview',command:'Tell me about Shoe'});
+  assert.equal(detail.status,200);assert.equal((await detail.json()).kind,'business-read');
   const res=await post(request);
   assert.equal(res.status,200);
   const data=await res.json();
@@ -326,4 +345,41 @@ test('knowledge source list reads multiple pages, handles no filenames and refus
  for(let i=0;i<5001;i++)db.knowledge_articles.push({id:uuid(100+i),business_id:A,source_filename:'same.txt'});
  const limited=await previewBusiness(ctx,{task:'knowledge-files',language:'en'});
  assert.match(limited.reply,/More than 5,000/);assert.equal(limited.items.length,1);
+});
+
+test('AI read tools query authenticated selected workspace and distinguish stock availability',async()=>{
+ const {ctx,db,calls}=setup();
+ db.business_products[0].is_active=true;
+ db.business_products.push({id:uuid(14),business_id:A,name:'Unknown',stock_quantity:null,is_active:true},{id:uuid(15),business_id:A,name:'Zero',stock_quantity:0,is_active:true},{id:uuid(16),business_id:A,name:'Inactive',stock_quantity:5,is_active:false});
+ for(const [filter,expected] of [['all','4'],['active','3'],['in-stock','1'],['out-of-stock','1']]){
+  const r=await previewBusiness(ctx,{task:'product-count',filter,language:'en'});
+  assert.equal(r.items[0].value,expected,filter);
+ }
+ const customer=await previewBusiness(ctx,{task:'customer-count'});
+ assert.equal(customer.items[0].value,'1');
+ const k=await previewBusiness(ctx,{task:'knowledge-count'});
+ assert.equal(k.items[0].value,'1');
+ const conversations=await previewBusiness(ctx,{task:'conversation-count'});
+ assert.equal(conversations.items[0].value,'1');
+ const messages=await previewBusiness(ctx,{task:'message-count'});
+ assert.equal(messages.items[0].value,'2');
+ const orders=await previewBusiness(ctx,{task:'order-count',status:'confirmed',from:'2026-12-02',to:'2026-12-02'});
+ assert.equal(orders.items[0].value,'1');
+ assert.ok(calls.every(c=>c.mode==='read'));
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-count',filter:'foreign'}));
+ await assert.rejects(()=>previewBusiness(ctx,{task:'order-count',status:'delivered'}));
+});
+
+test('AI exact detail tools never expose another workspace or mutate data',async()=>{
+ const {ctx,db,calls}=setup();
+ db.business_products[0].is_active=true;
+ const product=await previewBusiness(ctx,{task:'product-detail',identifier:'Shoe'});
+ assert.match(product.reply,/Shoe/);assert.equal(product.items.find(i=>i.label==='Price').value,'100 BDT');
+ const order=await previewBusiness(ctx,{task:'order-status',identifier:'#100001'});
+ assert.match(order.reply,/pending/);assert.equal(order.items.find(i=>i.label==='Status').value,'pending');
+ const knowledge=await previewBusiness(ctx,{task:'knowledge-detail',identifier:'Delivery'});
+ assert.equal(knowledge.items.find(i=>i.label==='Stored content').value,'Two days');
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-detail',identifier:'Foreign'}));
+ await assert.rejects(()=>previewBusiness(ctx,{task:'order-status',identifier:'#200001'}));
+ assert.ok(calls.every(c=>c.mode==='read'));
 });
