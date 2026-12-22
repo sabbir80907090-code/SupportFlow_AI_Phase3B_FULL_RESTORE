@@ -84,7 +84,7 @@ test('manual order preview is read-only, approval inserts once, cross-scope/expi
  await approveBusiness(ctx,token);await approveBusiness(ctx,token);
  assert.equal(db.orders.length,4);assert.equal(db.orders[3].status,'pending');
 });
-test('owner/admin rechecked; stale product preview and other tenant refused',async()=>{
+test('workspace membership rechecked; stale product preview and other tenant refused',async()=>{
  const {ctx,db}=setup();
  await assert.rejects(()=>previewBusiness(ctx,{task:'stock',identifier:'Foreign',value:'0'}));
  await assert.rejects(()=>previewBusiness(ctx,{task:'stock',identifier:'Shoe',value:'0.5'}));
@@ -93,8 +93,8 @@ test('owner/admin rechecked; stale product preview and other tenant refused',asy
  db.business_products[0].updated_at='2026-12-03T00:00:00Z';
  await assert.rejects(()=>approveBusiness(ctx,p.businessApproval.token),/Record changed/);
  const next=await previewBusiness(ctx,{task:'stock',identifier:'Shoe',value:'0'});
- db.business_members[0].role='agent';
- await assert.rejects(()=>approveBusiness(ctx,next.businessApproval.token),/Admin access/);
+ db.business_members[0].role='unknown';
+ await assert.rejects(()=>approveBusiness(ctx,next.businessApproval.token),/Copilot access/);
  db.business_members[0].role='owner';
  await approveBusiness(ctx,next.businessApproval.token);
  assert.equal(db.business_products[0].stock_quantity,0);
@@ -140,4 +140,134 @@ test('chat analysis paginates beyond a single 200-row batch and does not claim c
  const limited=await previewBusiness(ctx,{task:'history',identifier:'123456789'});
  assert.ok(!limited.items.some(i=>i.label==='Messages analyzed'));
  assert.match(limited.reply,/৫,০০০/);
+});
+
+test('Moderator runs every signed business change through the isolated server RPC',async()=>{
+ const inputs=[
+  {task:'order-create',details:'Shoe',amount:'100'},
+  {task:'order-confirm',identifier:'#100001'},
+  {task:'order-cancel',identifier:'#100002'},
+  {task:'price',identifier:'SHOE',value:'120'},
+  {task:'stock',identifier:'SHOE',value:'0'},
+  {task:'knowledge-add',value:'Holiday',details:'Closed'},
+  {task:'knowledge-edit',identifier:'Delivery',value:'Delivery',details:'Tomorrow'},
+  {task:'knowledge-delete',identifier:'Delivery'},
+  {task:'ai-enabled',value:'true'},
+  {task:'ai-prompt',details:'Reply in Bengali'}
+ ];
+ for(const input of inputs){
+  const {ctx,db,calls}=setup();
+  db.business_members[0].role='agent';
+  let writes=0;
+  const preview=await previewBusiness(ctx,input);
+  const token=preview.businessApproval.token;
+  const ticket=readBusinessTicket(token,ctx);
+  ctx.database={async rpc(name,args){
+   assert.equal(name,'copilot_moderator_apply');
+   assert.deepEqual(args,{p_business_id:A,p_actor:U,p_task:input.task,p_id:ticket.id,p_before:ticket.before,p_after:ticket.after});
+   const table=input.task.startsWith('order-')?'orders':input.task.startsWith('knowledge-')?'knowledge_articles':input.task.startsWith('ai-')?'support_ai_settings':'business_products';
+   const rows=db[table],index=rows.findIndex(r=>r.business_id===A&&(r.id??r.business_id)===ticket.id);
+   if(ticket.before===null)rows.push({id:ticket.id,business_id:A,...ticket.after,order_number:'NEW'});
+   else if(input.task==='knowledge-delete')rows.splice(index,1);
+   else Object.assign(rows[index],ticket.after);
+   writes++;
+   return {error:null};
+  }};
+  await assert.rejects(()=>approveBusiness(ctx,token+'x'));
+  await assert.rejects(()=>approveBusiness({...ctx,businessId:B},token));
+  await assert.rejects(()=>approveBusiness({...ctx,userId:B},token));
+  assert.equal(writes,0);
+  await approveBusiness(ctx,token);
+  await approveBusiness(ctx,token);
+  assert.equal(writes,1,input.task);
+  assert.ok(calls.every(c=>c.mode==='read'));
+ }
+});
+test('Moderator writes stop on revoked membership, stale data, missing RPC or unverified result',async()=>{
+ const {ctx,db}=setup();
+ const member=db.business_members[0];member.role='agent';
+ const {businessApproval:{token}}=await previewBusiness(ctx,{task:'stock',identifier:'SHOE',value:'20'});
+ let calls=0;
+ ctx.database={async rpc(){calls++;return {error:'not installed'}}};
+ db.business_members.length=0;
+ await assert.rejects(()=>approveBusiness(ctx,token),/access changed/);
+ db.business_members.push(member);
+ db.business_products[0].stock_quantity=1;
+ await assert.rejects(()=>approveBusiness(ctx,token),/Record changed/);
+ assert.equal(calls,0);
+ db.business_products[0].stock_quantity=4;
+ await assert.rejects(()=>approveBusiness(ctx,token),/not confirmed/);
+ ctx.database.rpc=async()=>({error:null});
+ await assert.rejects(()=>approveBusiness(ctx,token),/could not be verified/);
+ assert.equal(db.business_products[0].stock_quantity,4);
+});
+test('Moderator RPC is server-only, checks the actor and keeps direct RLS intact',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/202612220001_copilot_moderator_apply.sql',import.meta.url),'utf8');
+ assert.match(sql,/security invoker set search_path = ''/);
+ assert.match(sql,/business_id=p_business_id and user_id=p_actor and role='agent' for share/);
+ assert.match(sql,/revoke all on function public\.copilot_moderator_apply\(.*\) from public,anon,authenticated/);
+ assert.match(sql,/grant execute on function public\.copilot_moderator_apply\(.*\) to service_role/);
+ assert.doesNotMatch(sql,/create policy|alter table|security definer|execute format|grant .* to authenticated/i);
+ assert.match(sql,/decided_by=p_actor/);
+ assert.match(sql,/o\.business_id=p_business_id and o\.id=p_id/);
+ assert.match(sql,/updated_at=v_version/);
+});
+
+test('POST checks real membership for every role and queues only a matching approved reply',async()=>{
+ const {ctx,db}=setup();
+ const queued=[];
+ db.support_outbox=[];
+ db.support_conversations[0].assigned_to=null;
+ const scoped={from(table){
+  const q=ctx.userDb.from(table);
+  q.single=q.maybeSingle;
+  return q;
+ }};
+ const server={...scoped,auth:{getUser:async token=>({data:{user:token==='session'?{id:U}:null}})}};
+ const client={...scoped,async rpc(name,args){
+  queued.push({name,args});
+  return {data:uuid(100),error:null};
+ }};
+ const modules={
+  'next/server':{NextResponse:Response},
+  '@supabase/supabase-js':{createClient:()=>client},
+  '@/lib/support-telegram-connect':{db:()=>server},
+  '@/lib/admin-copilot-provider':{interpretCommand:()=>{throw Error('Provider not needed')}}
+ };
+ const route={};
+ const source=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
+ const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ new Function('exports','require','process',compiled)(route,id=>modules[id]??load(id.replace('@/lib/','')),{env:{
+  NEXT_PUBLIC_SUPABASE_URL:'https://mock.invalid',NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'mock',SUPABASE_SERVICE_ROLE_KEY:ctx.secret
+ }});
+ const post=(input,business=A,token='session')=>route.POST(new Request('https://mock.invalid/api/copilot',{
+  method:'POST',headers:{authorization:'Bearer '+token,'x-business-id':business},body:JSON.stringify(input)
+ }));
+ const request={action:'message-preview',identifier:uuid(9),text:'ধন্যবাদ'};
+ let approval;
+ for(const role of ['owner','admin','agent']){
+  db.business_members[0].role=role;
+  const res=await post(request);
+  assert.equal(res.status,200);
+  const data=await res.json();
+  assert.equal(data.targets.length,1);
+  assert.equal(data.targets[0].id,uuid(9));
+  approval={action:'approve',tokens:[data.targets[0].token]};
+ }
+ assert.equal(queued.length,0);
+ assert.equal((await post(request,B)).status,403);
+ assert.equal((await post(request,A,'bad')).status,403);
+ db.business_members[0].role='viewer';
+ assert.equal((await post({...approval,role:'admin'})).status,403);
+ db.business_members[0].role='agent';
+ db.support_conversations[0].assigned_to=B;
+ assert.equal((await (await post(approval)).json()).results[0].status,'needs_check');
+ assert.equal(queued.length,0);
+ db.support_conversations[0].assigned_to=null;
+ const result=await (await post(approval)).json();
+ assert.equal(result.results[0].status,'queued');
+ assert.equal(queued.length,1);
+ assert.equal(queued[0].name,'queue_support_reply');
+ assert.equal(queued[0].args.p_conversation_id,uuid(9));
+ assert.equal(queued[0].args.p_text,request.text);
 });
