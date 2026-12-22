@@ -1,6 +1,6 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import type {SupabaseClient} from '@supabase/supabase-js';
-import {UUID,normalizeIdentifier,phoneVariants} from './admin-copilot';
+import {UUID,normalizeIdentifier,phoneVariants,ORDER_COUNT_STATUSES,PRODUCT_COUNT_FILTERS,formatOrderCount} from './admin-copilot';
 import {canUseCopilot} from './copilot-access';
 import {READ_TASKS,dateRange,type BusinessInput,type BusinessTask} from './copilot-business-commands';
 
@@ -114,11 +114,51 @@ async function count(ctx:Ctx,table:string,status?:string,range?:ReturnType<typeo
  let q=ctx.userDb.from(table).select('id',{head:true,count:'exact'}).eq('business_id',ctx.businessId);
  if(status)q=q.eq('status',status);
  if(range)q=q.gte('created_at',range.start).lt('created_at',range.end);
- if(chat)q=q.eq('conversation_id',chat).is('deleted_at',null);
+ if(chat)q=q.eq('conversation_id',chat);
+ if(table==='support_messages')q=q.is('deleted_at',null);
  const {count,error}=await q;if(error||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)throw Error('Count unavailable.');
  return count;
 }
 async function read(ctx:Ctx,input:BusinessInput){
+ const bn=input.language==='bn',tr=(en:string,ba:string)=>bn?ba:en;
+ const n=(value:number)=>value.toLocaleString(bn?'bn-BD':'en-US');
+ if(input.task==='product-count'){
+  const filter=input.filter??'all';
+  if(!PRODUCT_COUNT_FILTERS.includes(filter))throw Error('Unsupported product filter');
+  let q=ctx.userDb.from('business_products').select('id',{head:true,count:'exact'}).eq('business_id',ctx.businessId);
+  if(filter!=='all')q=q.eq('is_active',true);
+  if(filter==='in-stock')q=q.gt('stock_quantity',0);
+  if(filter==='out-of-stock')q=q.eq('stock_quantity',0);
+  const {count:total,error}=await q;
+  if(error||typeof total!=='number'||!Number.isSafeInteger(total)||total<0)throw Error('Product count unavailable.');
+  const labels={all:tr('All saved products (including inactive)','সব সেভ করা পণ্য (নিষ্ক্রিয়সহ)'),active:tr('Active products','সক্রিয় পণ্য'),'in-stock':tr('Active products with known stock above zero','সক্রিয় পণ্য, জানা স্টক শূন্যের বেশি'),'out-of-stock':tr('Active products with stock exactly zero','সক্রিয় পণ্য, স্টক ঠিক শূন্য')};
+  return result(labels[filter]+': '+n(total)+'.',[item(tr('Verified product count','যাচাইকৃত পণ্যের সংখ্যা'),n(total))]);
+ }
+ if(input.task==='customer-count'||input.task==='knowledge-count'||input.task==='conversation-count'||input.task==='message-count'){
+  const sources={'customer-count':{table:'customers',label:tr('Saved customers','সেভ করা কাস্টমার')},'knowledge-count':{table:'knowledge_articles',label:tr('Knowledge articles','Knowledge আর্টিকেল')},'conversation-count':{table:'support_conversations',label:tr('Saved Inbox conversations','সেভ করা Inbox conversation')},'message-count':{table:'support_messages',label:tr('Visible non-deleted Inbox messages','দৃশ্যমান Inbox মেসেজ (ডিলিট করা বাদ)')}};
+  const source=sources[input.task],total=await count(ctx,source.table);
+  return result(source.label+': '+n(total)+'.',[item(source.label,n(total))]);
+ }
+ if(input.task==='order-count'){
+  const status=input.status??'all';
+  if(!ORDER_COUNT_STATUSES.includes(status))throw Error('Unsupported order status');
+  const range=dateRange(input.from,input.to),total=await count(ctx,'orders',status==='all'?undefined:status,range);
+  const reply=formatOrderCount({status,language:bn?'bn':'en'},total);
+  return result(reply+(range?tr(' Date range: ',' তারিখের সীমা: ')+range.label:''),[item(tr('Verified order count','যাচাইকৃত অর্ডারের সংখ্যা'),n(total)),item(tr('Order creation date','অর্ডার তৈরির তারিখ'),range?.label??tr('All time','সব সময়'))]);
+ }
+ if(input.task==='order-status'){
+  const row=await match(ctx,'orders','id,order_number,status,total_amount,currency',input.identifier,['order_number']);
+  return result(tr('Verified order status','যাচাইকৃত অর্ডার স্ট্যাটাস')+' #'+row.order_number+': '+row.status+'.',[item(tr('Order number','অর্ডার নম্বর'),row.order_number),item(tr('Status','স্ট্যাটাস'),row.status),item(tr('Order value, not payment','অর্ডার মূল্য, পেমেন্ট নয়'),row.total_amount==null?tr('Unknown','অজানা'):String(row.total_amount)+' '+String(row.currency))]);
+ }
+ if(input.task==='product-detail'){
+  const row=await match(ctx,'business_products','id,name,sku,price,currency,stock_quantity,is_active',input.identifier,['sku','name']);
+  return result(tr('Verified product','যাচাইকৃত পণ্য')+': '+row.name+'.',[item('SKU',row.sku??'—'),item(tr('Price','দাম'),String(row.price)+' '+String(row.currency)),item(tr('Stock','স্টক'),row.stock_quantity==null?tr('Unknown','অজানা'):row.stock_quantity),item(tr('Active status','সক্রিয় স্ট্যাটাস'),row.is_active===true?tr('Active','সক্রিয়'):row.is_active===false?tr('Inactive','নিষ্ক্রিয়'):tr('Unknown','অজানা'))]);
+ }
+ if(input.task==='knowledge-detail'){
+  const row=await match(ctx,'knowledge_articles','id,title,category,content,source_filename',input.identifier,['title']);
+  return result(tr('Stored Knowledge article','সেভ করা Knowledge আর্টিকেল')+': '+row.title+'.',[item(tr('Category','ক্যাটাগরি'),row.category),item(tr('Source filename','Source filename'),row.source_filename??'—'),item(tr('Stored content','সেভ করা তথ্য'),row.content)]);
+ }
+
  if(input.task==='counts'){
   const [customers,products]=await Promise.all([count(ctx,'customers'),count(ctx,'business_products')]);
   return result('সঠিক Workspace-এর মোট সংখ্যা (সব Products সহ) / Workspace totals.',[item('Customers',customers),item('Products',products)]);

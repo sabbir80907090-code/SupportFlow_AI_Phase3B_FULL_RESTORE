@@ -2,9 +2,9 @@ import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
 import {canUseCopilot} from '@/lib/copilot-access';
-import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,sameWorkspaceName,namedWorkspaceSuffix,type Approval,type StockEvidence} from '@/lib/admin-copilot';
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
-import {recognizeBusinessCommand} from '@/lib/copilot-business-commands';
+import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -122,6 +122,22 @@ async function execute(ctx:Context,approval:Approval){
  if(error||typeof data!=='string')throw Error('Queueing unconfirmed. Check Inbox before retrying.');
  return {id:chat.id,outboxId:data,status:'queued'};
 }
+// Verify a named scope against the authenticated selected workspace. No
+// model/user-supplied tenant ID is used to select records.
+async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:BusinessInput){
+ if(!READ_TASKS.has(input.task))return fail('Unsupported read tool.');
+ const {data:workspace,error}=await ctx.userDb.from('businesses').select('name').eq('id',ctx.businessId).maybeSingle();
+ if(error||typeof workspace?.name!=='string')return fail('Selected workspace could not be verified.',409);
+ if(workspaceHint!==null&&!sameWorkspaceName(workspaceHint,workspace.name)){
+  const reply=input.language==='bn'?'বর্তমানে নির্বাচিত Workspace: '+workspace.name+'। অন্য Workspace-এর তথ্য দেখাতে হলে আগে সেটি নির্বাচন করুন বা বর্তমান Workspace-এর নাম নিশ্চিত করুন।':'Selected workspace: '+workspace.name+'. Switch to the requested workspace or confirm the selected name.';
+  return NextResponse.json({reply,targets:[],kind:'clarify'},{headers});
+ }
+ try{
+  const result=await previewBusiness(ctx,input);
+  if(result.kind!=='business-read')return fail('Unsafe tool result.',503);
+  return NextResponse.json({...result,reply:'Workspace: '+workspace.name+' · '+result.reply},{headers});
+ }catch(e){return fail(e instanceof Error?e.message:'Verified read unavailable.',409)}
+}
 export async function POST(req:NextRequest){
  try{
   const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
@@ -152,7 +168,17 @@ export async function POST(req:NextRequest){
    }
    const business=recognizeBusinessCommand(input.command);
    if(business){try{return NextResponse.json(await previewBusiness(ctx,business),{headers});}catch(e){return fail(e instanceof Error?e.message:'Business task failed.',409)}}
+   // Common named-workspace reads can be verified without paying for/model
+   // interpreting a simple count. Named write requests never use this shortcut.
+   const named=namedWorkspaceSuffix(input.command);
+   if(named){
+    const namedOrder=recognizeOrderCount(named.command);
+    if(namedOrder)return runWorkspaceRead(ctx,named.name,{task:'order-count',status:namedOrder.status,language:namedOrder.language});
+    const namedRead=recognizeBusinessCommand(named.command);
+    if(namedRead&&READ_TASKS.has(namedRead.task))return runWorkspaceRead(ctx,named.name,{...namedRead,language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'});
+   }
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
     const targets=await targeted(ctx,intent.identifier,intent.text);
