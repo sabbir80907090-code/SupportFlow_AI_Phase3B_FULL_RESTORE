@@ -1,9 +1,10 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import type {SupabaseClient} from '@supabase/supabase-js';
-import {UUID,normalizeIdentifier,phoneVariants,canUseCopilot} from './admin-copilot';
+import {UUID,normalizeIdentifier,phoneVariants} from './admin-copilot';
+import {canUseCopilot} from './copilot-access';
 import {READ_TASKS,dateRange,type BusinessInput,type BusinessTask} from './copilot-business-commands';
 
-type Ctx={userDb:SupabaseClient;businessId:string;userId:string;secret:string};
+type Ctx={database:Pick<SupabaseClient,'rpc'>;userDb:SupabaseClient;businessId:string;userId:string;secret:string};
 type Row=Record<string,unknown>;
 type Mutation={task:BusinessTask;id:string;before:Row|null;after:Row};
 type Ticket=Mutation&{businessId:string;userId:string;expires:number};
@@ -205,7 +206,7 @@ const matches=(row:Row,expected:Row)=>Object.entries(expected).every(([k,v])=>Ob
 export async function approveBusiness(ctx:Ctx,token:unknown){
  const t=readBusinessTicket(token,ctx);
  const member=await scope(ctx,'business_members','role').eq('user_id',ctx.userId).maybeSingle();
- if(member.error||!canUseCopilot(member.data?.role))throw Error('Admin access changed.');
+ if(member.error||!canUseCopilot(member.data?.role))throw Error('Copilot access changed.');
  const done=(detail:string)=>({reply:detail,kind:'business-read',targets:[],items:[item('Record ID',t.id),...(t.before?.name?[item('Product',t.before.name)]:[]),...(t.before?.order_number?[item('Order',t.before.order_number)]:[]),...(t.task==='knowledge-delete'?[item('Deleted article',t.before?.title??t.id)]:show(t.after))]});
  const table=t.task.startsWith('order-')?'orders':t.task==='price'||t.task==='stock'?'business_products':t.task.startsWith('knowledge-')?'knowledge_articles':'support_ai_settings';
  const fields=table==='orders'?orderFields:table==='business_products'?productFields:table==='knowledge_articles'?kbFields:settingsFields;
@@ -214,7 +215,17 @@ export async function approveBusiness(ctx:Ctx,token:unknown){
  const row=await current();
  if(t.task==='knowledge-delete'&&!row)return done('Article no longer exists.');
  if(row&&matches(row,t.after)&&t.task!=='knowledge-delete')return done('Verified: requested values are already saved.');
- if(t.before===null){
+ if(member.data?.role==='agent'){
+  // Only the verified ticket supplies mutation parameters. The server-only RPC
+  // rechecks membership under lock without expanding Dashboard RLS permissions.
+  if(t.before!==null&&(!row||!matches(row,t.before))||t.before===null&&row)
+   throw Error('Record changed. Make a fresh preview.');
+  const {error}=await ctx.database.rpc('copilot_moderator_apply',{
+   p_business_id:ctx.businessId,p_actor:ctx.userId,p_task:t.task,p_id:t.id,
+   p_before:t.before,p_after:t.after
+  });
+  if(error)throw Error('Copilot change not confirmed. Check the record and refresh the preview.');
+ }else if(t.before===null){
   if(row)throw Error('Record changed. Make a fresh preview.');
   const {error}=t.task==='order-create'
    ?await ctx.userDb.rpc('copilot_create_manual_order',{p_business_id:ctx.businessId,p_order_id:t.id,p_customer_id:t.after.customer_id,p_product_details:t.after.product_details,p_total_amount:t.after.total_amount,p_currency:t.after.currency})

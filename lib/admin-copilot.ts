@@ -1,7 +1,6 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const canUseCopilot=(role:unknown)=>role==='owner'||role==='admin';
 export type Intent={action:'message';identifier:string;text:string}|{action:'stockout';text:string}|{action:'clarify';text:string};
 export type StockEvidence={orderId:string;productId:string};
 export type Approval={businessId:string;userId:string;conversationId:string;channel:string;senderId:string;text:string;requestId:string;expiresAt:number;stock?:StockEvidence};

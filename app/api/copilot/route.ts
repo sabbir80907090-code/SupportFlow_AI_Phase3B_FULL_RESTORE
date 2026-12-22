@@ -1,7 +1,8 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
-import {canUseCopilot,UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
+import {canUseCopilot} from '@/lib/copilot-access';
+import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,type Approval,type StockEvidence} from '@/lib/admin-copilot';
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
 import {recognizeBusinessCommand} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
@@ -116,14 +117,14 @@ async function execute(ctx:Context,approval:Approval){
   if(order.status!=='confirmed'||order.source_channel!==chat.channel||order.external_sender_id!==chat.sender_id||!isOutOfStock(unwrap(p).stock_quantity)||unwrap(d).details?.product_id!==approval.stock.productId)throw Error('Stock or order changed; create a new preview.');
  }
  const member=await database.from('business_members').select('role').eq('business_id',businessId).eq('user_id',userId).maybeSingle();
- if(member.error||!canUseCopilot(member.data?.role))throw Error('Admin access changed.');
+ if(member.error||!canUseCopilot(member.data?.role))throw Error('Copilot access changed.');
  const {data,error}=await userDb.rpc('queue_support_reply',{p_conversation_id:chat.id,p_text:approval.text,p_request_id:approval.requestId});
  if(error||typeof data!=='string')throw Error('Queueing unconfirmed. Check Inbox before retrying.');
  return {id:chat.id,outboxId:data,status:'queued'};
 }
 export async function POST(req:NextRequest){
  try{
-  const ctx=await authorize(req);if(!ctx)return fail('Owner or admin access required.',403);
+  const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
   const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
   let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
   if(input?.action==='business-task'||input?.action==='business-approve'){

@@ -144,7 +144,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   if(error.includes('AI could not interpret'))return 'নির্দেশটি বোঝা যায়নি। একটি নির্দিষ্ট নম্বর ও কী বলতে হবে লিখুন।';
   if(error.includes('valid phone'))return 'সঠিক ফোন নম্বর বা #অর্ডার নম্বর এবং মেসেজ লিখুন।';
   if(error.includes('Too many matches'))return 'অনেকগুলো চ্যাট মিলেছে। নির্দিষ্ট #অর্ডার নম্বর ব্যবহার করুন।';
-  if(error.includes('access required')||error.includes('Sign in again'))return 'অনুগ্রহ করে Owner বা Admin অ্যাকাউন্টে আবার লগইন করুন।';
+  if(error.includes('access required')||error.includes('Sign in again'))return 'অনুগ্রহ করে Owner, Admin বা Moderator অ্যাকাউন্টে আবার লগইন করুন।';
   return tr(error,'কাজটি সম্পন্ন করা যায়নি। নিচের বিস্তারিত দেখুন।');
  }
  const quickActions=[
@@ -155,7 +155,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  ];
  return <section lang={language} className="copilot-section mx-auto flex w-full max-w-5xl min-h-0 min-w-0 flex-1 flex-col gap-2 md:gap-3">
   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
-   <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:h-10 sm:w-10"><ShieldCheck size={19}/></span><div className="min-w-0"><p className="text-xs font-semibold text-ink sm:text-sm">{tr('Private assistant','ব্যক্তিগত সহকারী')}</p><p className="hidden text-xs text-subtle sm:block">{tr('Owner and Admin','Owner ও Admin')}</p></div></div>
+   <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:h-10 sm:w-10"><ShieldCheck size={19}/></span><div className="min-w-0"><p className="text-xs font-semibold text-ink sm:text-sm">{tr('Private assistant','ব্যক্তিগত সহকারী')}</p><p className="hidden text-xs text-subtle sm:block">{tr('Owner, Admin and Moderator','Owner, Admin ও Moderator')}</p></div></div>
    <div className="flex flex-wrap items-center gap-2"><button type="button" className={secondary} onClick={()=>setLanguage(v=>v==='bn'?'en':'bn')} aria-label={tr('Switch to Bangla','Switch to English')}><Globe size={16}/>{tr('বাংলা','English')}</button><button type="button" className={secondary} disabled={Boolean(busy)} onClick={reset}><Plus size={18}/>{tr('New chat','নতুন চ্যাট')}</button></div>
   </div>
   <div className="copilot-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-2 sm:space-y-4 md:px-1">
