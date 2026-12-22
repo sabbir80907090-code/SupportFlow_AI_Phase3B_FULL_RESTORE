@@ -161,6 +161,42 @@ async function read(ctx:Ctx,input:BusinessInput){
   if(seen!==total||await count(ctx,'support_messages',undefined,undefined,id)!==seen)throw Error('History changed. Try again.');
   return result('সকল দৃশ্যমান মেসেজের keyword-ভিত্তিক বিশ্লেষণ; বিষয় উল্লেখের সংখ্যা, ঘটনার প্রমাণ নয়। Deleted messages বাদ। External AI provider-এ chat পাঠানো হয়নি।',[item('Customer',chat.display_name),item('Channel',chat.channel),item('Messages analyzed',seen),item('Customer messages',inbound),item('Business messages',outbound),item('First message',first||'—'),item('Latest message',lastDate||'—'),...tags.map(([label],i)=>item(label,hits[i]))]);
  }
+ if(input.task==='product-list'){
+  const bn=input.language==='bn';
+  const tr=(en:string,ba:string)=>bn?ba:en;
+  const {data,error}=await scope(ctx,'business_products','id,name,sku,price,currency,stock_quantity,is_active').order('name').order('id').limit(101);
+  if(error||!data)throw Error(tr('Product list unavailable.','পণ্যের তালিকা পাওয়া যাচ্ছে না।'));
+  const limited=data.length>100, rows=data.slice(0,100);
+  const reply=limited?tr('Showing the first 100 products. Open Products for the full list.','প্রথম ১০০টি পণ্য দেখানো হচ্ছে। সম্পূর্ণ তালিকার জন্য Products খুলুন।'):rows.length?tr('Products in this workspace: '+rows.length+'.','এই Workspace-এ '+rows.length.toLocaleString('bn-BD')+'টি পণ্য আছে।'):tr('No products are saved in this workspace.','এই Workspace-এ কোনো পণ্য সেভ করা নেই।');
+  return result(reply,rows.map(r=>item(r.name,[r.sku?('SKU: '+r.sku):null,tr('Price: ','দাম: ')+r.price+' '+r.currency,tr('Stock: ','স্টক: ')+(r.stock_quantity==null?tr('Unknown','অজানা'):String(r.stock_quantity)),r.is_active===true?tr('Active','সক্রিয়'):r.is_active===false?tr('Inactive','নিষ্ক্রিয়'):tr('Status unknown','স্ট্যাটাস অজানা')].filter(Boolean).join(' · '))));
+ }
+ if(input.task==='knowledge-files'){
+  const bn=input.language==='bn',tr=(en:string,ba:string)=>bn?ba:en;
+  const total=await count(ctx,'knowledge_articles');
+  if(total>5000)return result(tr('More than 5,000 articles; open Knowledge for a complete source list. No partial file count was presented.','৫,০০০-এর বেশি আর্টিকেল আছে। সম্পূর্ণ তালিকার জন্য Knowledge খুলুন। আংশিক ফাইল সংখ্যা দেখানো হয়নি।'),[item(tr('Total articles','মোট আর্টিকেল'),total)]);
+  const names=new Map<string,number>();let seen=0,last='',withoutSource=0;
+  while(seen<total){
+   let q=scope(ctx,'knowledge_articles','id,source_filename').order('id').limit(500);
+   if(last)q=q.gt('id',last);
+   const {data,error}=await q;
+   if(error||!data?.length)throw Error(tr('Knowledge source list unavailable. Try again.','Knowledge-এর source তালিকা পাওয়া যাচ্ছে না। আবার চেষ্টা করুন।'));
+   for(const row of data){
+    if(typeof row.id!=='string'||row.id===last)throw Error('Knowledge source list changed. Try again.');
+    last=row.id;seen++;
+    const source=typeof row.source_filename==='string'?row.source_filename.trim():'';
+    if(source)names.set(source,(names.get(source)??0)+1);else withoutSource++;
+   }
+   if(seen>total)throw Error('Knowledge source list changed. Try again.');
+  }
+  if(seen!==total||await count(ctx,'knowledge_articles')!==total)throw Error('Knowledge source list changed. Try again.');
+  const rows=[...names.entries()].sort(([a],[b])=>a.localeCompare(b)).slice(0,100);
+  const items=rows.map(([name,n])=>item(name,tr(n+' linked article(s)',n.toLocaleString('bn-BD')+'টি সংযুক্ত আর্টিকেল')));
+  if(withoutSource)items.push(item(tr('Articles without a saved source filename','Source filename ছাড়া আর্টিকেল'),withoutSource));
+  const reply=names.size
+   ?tr('Knowledge Base has '+names.size+' distinct saved source filename(s). Original file storage is not verified.','Knowledge Base-এ '+names.size.toLocaleString('bn-BD')+'টি ভিন্ন source filename সেভ আছে। মূল ফাইলের storage যাচাই করা হয়নি।')
+   :tr('No source filenames are saved in Knowledge Base.','Knowledge Base-এ কোনো source filename সেভ নেই।');
+  return result(reply+(names.size>100?tr(' Showing the first 100 filenames.',' প্রথম ১০০টি filename দেখানো হচ্ছে।'):''),items);
+ }
  if(input.task==='knowledge-list'){
   const {data,error}=await scope(ctx,'knowledge_articles','id,title,category').order('title').limit(101);
   if(error||!data)throw Error('Knowledge list unavailable.');
