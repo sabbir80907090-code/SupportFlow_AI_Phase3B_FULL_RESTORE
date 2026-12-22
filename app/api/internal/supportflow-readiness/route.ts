@@ -1,6 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {timingSafeEqual} from 'node:crypto';
 import {adminDb} from '@/lib/telegram-server';
+import {keyCanServe} from '@/lib/ai-key-routing';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -35,7 +36,7 @@ export async function GET(req:NextRequest){
   db.from('support_ai_jobs').select('status'),
   db.from('support_outbox').select('status'),
   db.from('support_ai_settings').select('business_id,enabled'),
-  db.from('support_ai_api_keys').select('business_id').eq('enabled',true),
+  db.from('support_ai_api_keys').select('business_id,purpose').eq('enabled',true),
   db.rpc('reply_with_chat_order',{p_job_id:null,p_claim_token:null,p_reply:null,p_reply_only:true})
  ]);
  if(jobs.error||outbox.error||aiSettings.error||apiKeys.error)issues.push('worker_database_unavailable');
@@ -45,7 +46,7 @@ export async function GET(req:NextRequest){
  if(!aiEnabled)issues.push('ai_worker_flag_disabled');
  if(!deliveryEnabled)issues.push('delivery_worker_flag_disabled');
  const activeSettings=new Set((aiSettings.data??[]).filter(x=>x.enabled).map(x=>x.business_id));
- const activeKeys=new Set((apiKeys.data??[]).map(x=>x.business_id));
+ const activeKeys=new Set((apiKeys.data??[]).filter(x=>keyCanServe(x.purpose,'customer_chatbot')).map(x=>x.business_id));
  for(const c of connections??[]){if(!activeSettings.has(c.business_id))issues.push('business_ai_disabled');if(!activeKeys.has(c.business_id))issues.push('business_ai_key_missing');}
  const count=(rows:{status:string}[]|null|undefined,status:string)=>rows?.filter(x=>x.status===status).length??0;
  if(!enabled)issues.push('no_enabled_telegram_connection');

@@ -4,7 +4,8 @@ import {extractOrderContacts,orderOutputInstruction,parseOrderAnswer,isOrderCont
 import {catalogFacts,selectCatalog,validCatalogImagePath,providerHistory,type CatalogImage} from '@/lib/support-product-context';
 import {adminDb} from '@/lib/telegram-server';
 import {decryptChannelCredential} from '@/lib/support-channel-credentials';
-import {providerTokenUsage} from '@/lib/support-ai-usage';
+import {loadRoutedKeys,recordKeyHealth,recordRoutedUsage} from '@/lib/support-ai-routing';
+import {httpHealth} from '@/lib/ai-key-routing';
 
 export const runtime='nodejs';
 type Outcome='queued'|'skipped'|'failed'|'not_claimed';
@@ -69,9 +70,6 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
      finalState=data==='queued'?'completed':'skipped';
      return data==='queued'?'queued':'skipped';
    }
-   const {data:storedKeys,error:keysError}=await db.from('support_ai_api_keys').select('id,provider,model,key_ciphertext').eq('business_id',job.business_id).eq('enabled',true).order('priority',{ascending:true}).limit(10);
-   if(keysError)throw Error('business_keys_unavailable');
-   if(!storedKeys?.length)throw Error('business_ai_key_missing');
    const {data:articles,error:ke}=await db.from('knowledge_articles').select('title,content,category').eq('business_id',job.business_id).order('updated_at',{ascending:false}).limit(12);
    if(ke)throw Error('knowledge_missing');
    const {data:products,error:pe}=await db.from('business_products').select('id,name,description,sku,category,price,currency,stock_quantity,image_path').eq('business_id',job.business_id).eq('is_active',true).order('updated_at',{ascending:false}).limit(500);
@@ -116,12 +114,17 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
 
    
    let lastError='provider_unavailable';
-   for(const stored of (control?[]:storedKeys)){
+   const storedKeys=control?[]:await loadRoutedKeys(db,job.business_id,'customer_chatbot');
+   if(!control&&!storedKeys.length&&!Object.keys(contacts).length)throw Error('business_ai_key_missing_or_cooling_down');
+   for(const stored of storedKeys){
      let apiKey:string;
-     try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{lastError='credential_invalid';continue}
+     try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{
+       lastError='credential_invalid';await recordKeyHealth(db,job.business_id,stored,'credential_invalid',new Date().toISOString());continue;
+     }
      for(const withImages of (images.length?[true,false]:[false])){
      const requestImages=withImages?images:[];
      const requestInstruction=finalInstruction+'\n'+supportAgentInstruction(latestText,activeDraft)+(withImages?'':'\nNo catalog photos are attached to this request. Do not claim to have inspected a photo or confirm visual details.');
+     const started=new Date().toISOString();
      try{
        let response:Response;
        if(stored.provider==='gemini'){
@@ -131,25 +134,23 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
        }else if(stored.provider==='anthropic'){
          response=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01'},body:JSON.stringify({model:stored.model,system:requestInstruction,max_tokens:1024,messages:providerHistory('anthropic',history,requestImages)}),signal:AbortSignal.timeout(25000),cache:'no-store'});
        }else{continue}
-       if(!response.ok){lastError='provider_http_'+response.status;if(withImages&&[400,413,415,422].includes(response.status))continue;break}
+       if(!response.ok){
+         lastError='provider_http_'+response.status;
+         await recordKeyHealth(db,job.business_id,stored,httpHealth(response.status),started,response.headers.get('retry-after'));
+         if(withImages&&[400,413,415,422].includes(response.status))continue;
+         break;
+       }
        const payload=await response.json() as any;
-       // Every successful provider call can be billable, even if its JSON reply is invalid.
-       // Usage logging is best-effort and must never prevent an otherwise valid reply.
-       const usage=providerTokenUsage(stored.provider,payload);
-       try{
-         const {error:usageError}=await db.from('support_ai_usage').insert({
-           business_id:job.business_id,job_id:job.id,api_key_id:stored.id,
-           provider:stored.provider,
-           // Prefer the exact provider-reported model over mutable configured aliases.
-           model:(()=>{const resolved=String(payload.modelVersion??payload.model??'').replace(/^models\//,'');return /^[a-zA-Z0-9._:-]{2,120}$/.test(resolved)?resolved:stored.model})(),
-           input_tokens:usage.inputTokens,output_tokens:usage.outputTokens,total_tokens:usage.totalTokens
-         });
-         if(usageError)console.error('AI usage logging unavailable',usageError.code);
-       }catch{console.error('AI usage logging unavailable');}
+       await recordRoutedUsage(db,job.business_id,stored,'customer_chatbot',payload,job.id);
        answer=String((stored.provider==='gemini'?payload.candidates?.[0]?.content?.parts?.map((p:{text?:string})=>p.text??'').join(''):stored.provider==='openai'?payload.choices?.[0]?.message?.content:payload.content?.filter((p:{type:string})=>p.type==='text').map((p:{text?:string})=>p.text??'').join(''))??'').trim();
-       if(answer){try{parseOrderAnswer(answer,products??[],inbound.map(m=>String(m.text)));break}catch{answer='';lastError='invalid_order_response';continue}}
+       if(answer){
+         try{parseOrderAnswer(answer,products??[],inbound.map(m=>String(m.text)));
+          await recordKeyHealth(db,job.business_id,stored,'ready',started);break;
+         }catch{answer='';lastError='invalid_order_response';await recordKeyHealth(db,job.business_id,stored,'invalid_response',started);continue}
+       }
        lastError='empty_answer';
-     }catch{lastError='provider_request_failed';break}
+       await recordKeyHealth(db,job.business_id,stored,'invalid_response',started);
+     }catch{lastError='provider_request_failed';await recordKeyHealth(db,job.business_id,stored,'unavailable',started);break}
      }
      if(answer)break;
    }

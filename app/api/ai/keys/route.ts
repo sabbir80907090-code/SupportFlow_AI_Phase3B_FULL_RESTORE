@@ -4,19 +4,22 @@ import {authorizedBusiness,failure} from '@/lib/support-telegram-connect';
 import {encryptChannelCredential} from '@/lib/support-channel-credentials';
 import {detectAiProvider} from '@/lib/ai-provider-detection';
 import {discoverAiModels,type AiProvider} from '@/lib/support-ai-model-discovery';
+import {isKeyPurpose} from '@/lib/ai-key-routing';
 export const runtime='nodejs';
 const noStore={'Cache-Control':'no-store'};
 async function owner(req:NextRequest){try{return await authorizedBusiness(req)}catch{return null}}
 export async function GET(req:NextRequest){
  const ctx=await owner(req);if(!ctx)return failure('Unauthorized',401);
- const {data,error}=await ctx.database.from('support_ai_api_keys').select('id,label,provider,model,key_hint,priority,enabled,created_at').eq('business_id',ctx.businessId).order('priority',{ascending:true}).limit(20);
+ const {data,error}=await ctx.database.from('support_ai_api_keys').select('id,label,provider,model,key_hint,priority,enabled,created_at,purpose,last_health_status,last_health_at,cooldown_until').eq('business_id',ctx.businessId).order('priority',{ascending:true}).limit(20);
  if(error)return failure('Unable to load API keys',503);
  return NextResponse.json({keys:data??[]},{headers:noStore});
 }
 export async function POST(req:NextRequest){
  const ctx=await owner(req);if(!ctx)return failure('Unauthorized',401);
- let input:{label?:string;apiKey?:string;priority?:number;provider?:string;model?:string};
+ let input:{label?:string;apiKey?:string;priority?:number;provider?:string;model?:string;purpose?:unknown};
  try{input=await req.json()}catch{return failure('Invalid request')}
+ const purpose=input.purpose===undefined?'shared':input.purpose;
+ if(!isKeyPurpose(purpose))return failure('Invalid key purpose');
  const label=String(input.label??'').trim(),apiKey=String(input.apiKey??'').trim();
  const detected=detectAiProvider(apiKey);
  const provider=detected??input.provider;
@@ -41,22 +44,26 @@ export async function POST(req:NextRequest){
  try{discovered=await discoverAiModels(provider as AiProvider,apiKey)}catch{return failure('Could not verify API key or available text models',400)}
  const selectedModel=discovered.models.includes(model)?model:discovered.recommended;
  let cipher:string;try{cipher=encryptChannelCredential(apiKey,id)}catch{return failure('Encryption unavailable',503)}
- const {error}=await ctx.database.from('support_ai_api_keys').insert({id,business_id:ctx.businessId,label,provider,model:selectedModel,key_ciphertext:cipher,key_hint:apiKey.slice(-4),priority:Math.max(1,Math.min(9999,Number.isInteger(input.priority)?input.priority!:100))});
+ const {error}=await ctx.database.from('support_ai_api_keys').insert({id,business_id:ctx.businessId,label,provider,purpose,model:selectedModel,key_ciphertext:cipher,key_hint:apiKey.slice(-4),priority:Math.max(1,Math.min(9999,Number.isInteger(input.priority)?input.priority!:100))});
  if(error)return failure('Unable to save API key',503);
  return NextResponse.json({ok:true},{headers:noStore});
 }
 export async function PATCH(req:NextRequest){
  const ctx=await owner(req);if(!ctx)return failure('Unauthorized',401);
- let input:{id?:string;enabled?:boolean;priority?:number;label?:string;model?:string};try{input=await req.json()}catch{return failure('Invalid request')}
+ let input:{id?:string;enabled?:boolean;priority?:number;label?:string;model?:string;purpose?:unknown};try{input=await req.json()}catch{return failure('Invalid request')}
  if(!/^[0-9a-f-]{36}$/i.test(input.id??''))return failure('Invalid key ID');
  const changes:Record<string,unknown>={};
+ if(input.purpose!==undefined){if(!isKeyPurpose(input.purpose))return failure('Invalid key purpose');changes.purpose=input.purpose;}
  if(typeof input.enabled==='boolean')changes.enabled=input.enabled;
  if(Number.isInteger(input.priority)&&input.priority!>=1&&input.priority!<=9999)changes.priority=input.priority;
  if(typeof input.label==='string'&&input.label.trim().length>=1&&input.label.trim().length<=80)changes.label=input.label.trim();
  if(typeof input.model==='string'){const model=input.model.trim();if(model.length<2||model.length>100||!/^[a-zA-Z0-9._:-]+$/.test(model))return failure('Invalid model ID');changes.model=model;}
  if(!Object.keys(changes).length)return failure('No valid changes');
- const {error}=await ctx.database.from('support_ai_api_keys').update(changes).eq('id',input.id).eq('business_id',ctx.businessId);
+ // Explicit model/enable changes permit a fresh check after a prior failure.
+ if(changes.model!==undefined||changes.enabled===true){changes.last_health_status=null;changes.last_health_at=new Date().toISOString();changes.cooldown_until=null;}
+ const {data,error}=await ctx.database.from('support_ai_api_keys').update(changes).eq('id',input.id).eq('business_id',ctx.businessId).select('id').maybeSingle();
  if(error)return failure('Update failed',503);
+ if(!data)return failure('API key not found',404);
  return NextResponse.json({ok:true},{headers:noStore});
 }
 export async function DELETE(req:NextRequest){
