@@ -1,10 +1,32 @@
 // Deliberately bounded grammar. Unrecognized qualifiers must not trigger a mutation.
-export type BusinessTask='counts'|'report'|'history'|'knowledge-list'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
-export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string};
-export const READ_TASKS=new Set<BusinessTask>(['counts','report','history','knowledge-list']);
+export type BusinessTask='counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
+export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;language?:'bn'|'en'};
+export const READ_TASKS=new Set<BusinessTask>(['counts','report','history','knowledge-list','knowledge-files','product-list']);
 export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  const s=raw.normalize('NFKC').replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim().replace(/[?।!]+$/,'').trim();
  const lower=s.toLowerCase();
+ // Natural read-only questions: exact bounded grammar, no model or implicit writes.
+ // Preserve unsupported filters/mixed commands instead of returning an unfiltered list.
+ const q=lower.replace(/\s+/g,' ').trim();
+ const language=/[\u0980-\u09ff]/.test(q)?'bn':'en';
+ const product='(?:products?|পণ্য(?:গুলো|গুলি)?|প্রোডাক্ট(?:গুলো|গুলি)?|প্রডাক্ট(?:গুলো|গুলি)?|প্রোডাট(?:গুলো|গুলি)?)';
+ const knowledge='(?:knowledge\\s*base|knowledge|নলেজ\\s*বেস|নলেজ|জ্ঞানভান্ডার)';
+ const which='(?:কি\\s*কি|কী\\s*কী|কোন\\s*কোন|কোনগুলো|কোনগুলি)';
+ const current='(?:বর্তমানে |এখন |বর্তমান )?';
+ const intro='(?:(?:তুমি|আমার|আমাদের|আপনার) )?';
+ const file='(?:files?|documents?|ফাইল(?:গুলো|গুলি)?|ডকুমেন্ট(?:গুলো|গুলি)?)';
+ const saved='(?:(?:save|saved|সেভ|সংরক্ষিত|জমা) )?';
+ if(new RegExp('^'+intro+current+product+' '+current+which+' আছে$','i').test(q)
+   ||new RegExp('^'+intro+current+which+' '+product+' আছে$','i').test(q)
+   ||new RegExp('^'+intro+current+product+'(?: এর|ের)? (?:তালিকা|লিস্ট)(?: (?:দেখাও|দেখান|বলো|বলুন|দাও|দিন))?$','i').test(q)
+   ||/^(?:(?:show|list|display) (?:me )?(?:(?:all|my|our|current) )?products|(?:what|which) products (?:do (?:i|we) have|are (?:currently )?(?:there|listed|saved))|product list|all products)$/.test(q))return {task:'product-list',language};
+ if(new RegExp('^'+intro+current+knowledge+'(?:-?(?:এ|তে|এর)| (?:এ|তে|এর))? '+current+which+' '+file+' '+saved+'আছে$','i').test(q)
+   ||new RegExp('^'+intro+current+knowledge+'(?:-?(?:এ|তে|এর)| (?:এ|তে|এর))? '+current+file+' '+which+' '+saved+'আছে$','i').test(q)
+   ||new RegExp('^'+intro+current+which+' '+file+' '+knowledge+'(?:-?(?:এ|তে)| (?:এ|তে))? '+saved+'আছে$','i').test(q)
+   ||/^(?:(?:show|list|display) (?:me )?(?:all )?(?:(?:the|my|our) )?knowledge(?: base)? (?:files|documents)|knowledge(?: base)? (?:files|documents)|(?:what|which) (?:files|documents) (?:are (?:currently )?(?:saved|stored|uploaded|listed) in|are in) (?:the |my |our )?knowledge(?: base)?)$/.test(q))return {task:'knowledge-files',language};
+ if(new RegExp('^'+intro+current+knowledge+'(?:-?(?:এ|তে|এর)| (?:এ|তে|এর))? '+current+which+'(?: (?:articles?|আর্টিকেল|তথ্য))? আছে$','i').test(q)
+   ||/^(?:(?:show|list|display) (?:me )?(?:all )?knowledge(?: base)? articles|what articles are (?:saved|stored) in (?:the |my )?knowledge base)$/.test(q))return {task:'knowledge-list'};
+
  if(/^(?:(?:how many|total|count|number of) (?:customers|products|customers and products)(?: (?:are there|do i have))?|(?:মোট )?(?:customer|customers|product|products|কাস্টমার|প্রোডাক্ট|পণ্য)(?: সংখ্যা| কত(?:টি|টা)?| কয়(?:টি|টা)?| কয়(?:টি|টা)?)(?: আছে)?|(?:কয়টা|কয়টা|কতটা|কতটি) (?:customer|customers|product|products|কাস্টমার|প্রোডাক্ট|পণ্য)(?: আছে)?)$/i.test(s))return {task:'counts'};
  if(/^(?:sales|sales report|revenue|revenue report|order report|বিক্রির রিপোর্ট|সেলস রিপোর্ট|অর্ডার রিপোর্ট|মোট বিক্রি|মোট revenue)$/.test(lower))return {task:'report'};
  let m=s.match(/^(?:order report|sales report|revenue report|অর্ডার রিপোর্ট|সেলস রিপোর্ট)\s+(\d{4}-\d{2}-\d{2})\s+(?:to|থেকে)\s+(\d{4}-\d{2}-\d{2})$/i);

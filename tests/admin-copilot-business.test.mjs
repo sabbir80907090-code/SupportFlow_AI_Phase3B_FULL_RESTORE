@@ -247,6 +247,10 @@ test('POST checks real membership for every role and queues only a matching appr
  let approval;
  for(const role of ['owner','admin','agent']){
   db.business_members[0].role=role;
+  for(const command of ['বর্তমানে প্রোডাক্ট কি কি আছে','তুমি knowledge base বর্তমানে কি কি file save আছে']){
+   const response=await post({action:'preview',command});
+   assert.equal(response.status,200,command);assert.equal((await response.json()).kind,'business-read');
+  }
   const res=await post(request);
   assert.equal(res.status,200);
   const data=await res.json();
@@ -270,4 +274,56 @@ test('POST checks real membership for every role and queues only a matching appr
  assert.equal(queued[0].name,'queue_support_reply');
  assert.equal(queued[0].args.p_conversation_id,uuid(9));
  assert.equal(queued[0].args.p_text,request.text);
+});
+
+test('natural product and source filename questions work without AI, with strict read-only grammar',()=>{
+ for(const cmd of ['বর্তমানে প্রোডাক্ট কি কি আছে','বর্তমানে প্রোডাট কি কি আছে','কোন কোন পণ্য আছে','পণ্যের তালিকা দেখাও','what products do we have?','list all products','product list'])assert.equal(recognizeBusinessCommand(cmd)?.task,'product-list',cmd);
+ for(const cmd of ['তুমি knowledge base বর্তমানে কি কি file save আছে','knowledge base এ কী কী ফাইল আছে','Knowledge base files','Which files are saved in the knowledge base?','list knowledge documents'])assert.equal(recognizeBusinessCommand(cmd)?.task,'knowledge-files',cmd);
+ assert.equal(recognizeBusinessCommand('বর্তমানে প্রোডাক্ট কি কি আছে').language,'bn');
+ assert.equal(recognizeBusinessCommand('list products').language,'en');
+ for(const cmd of ['list products with stock zero','list products and delete all','বর্তমানে প্রোডাক্ট কি কি আছে এবং সব ডিলিট করো','which files are saved in the knowledge base of another business','list products; cancel order 123','cancel all orders'])assert.equal(recognizeBusinessCommand(cmd),null,cmd);
+});
+
+test('read-only product list shows actual price, null stock, zero stock, active state and workspace scope',async()=>{
+ const {ctx,db,calls}=setup();
+ db.business_products[0].is_active=true;
+ db.business_products.push({id:uuid(14),business_id:A,name:'Untracked',price:20,currency:'BDT',stock_quantity:null,is_active:false},{id:uuid(15),business_id:A,name:'Sold out',price:30,currency:'BDT',stock_quantity:0,is_active:true});
+ const r=await previewBusiness(ctx,recognizeBusinessCommand('বর্তমানে প্রোডাক্ট কি কি আছে'));
+ assert.equal(r.kind,'business-read');assert.equal(r.items.length,3);assert.match(r.reply,/৩টি/);
+ assert.match(r.items.find(i=>i.label==='Shoe').value,/100 BDT.*4.*সক্রিয়/);
+ assert.match(r.items.find(i=>i.label==='Untracked').value,/অজানা.*নিষ্ক্রিয়/);
+ assert.match(r.items.find(i=>i.label==='Sold out').value,/স্টক: 0/);
+ assert.ok(!JSON.stringify(r).includes('Foreign'));assert.ok(calls.every(c=>c.mode==='read'));
+ db.business_products=[];
+ assert.match((await previewBusiness(ctx,{task:'product-list',language:'bn'})).reply,/কোনো পণ্য/);
+});
+
+test('product list is bounded and never claims the first 100 are the whole catalogue',async()=>{
+ const {ctx,db}=setup();
+ for(let i=0;i<103;i++)db.business_products.push({id:uuid(100+i),business_id:A,name:'Mock '+i,price:1,currency:'BDT',is_active:true});
+ const r=await previewBusiness(ctx,{task:'product-list',language:'en'});
+ assert.equal(r.items.length,100);assert.match(r.reply,/first 100/i);
+});
+
+test('knowledge source list groups stored filenames and separates articles without filenames',async()=>{
+ const {ctx,db,calls}=setup();
+ db.knowledge_articles[0].source_filename='policies.txt';
+ db.knowledge_articles.push({id:uuid(14),business_id:A,title:'Return',source_filename:'policies.txt'},{id:uuid(15),business_id:A,title:'Catalog',source_filename:'catalog.csv'},{id:uuid(16),business_id:A,title:'Manual',source_filename:null},{id:uuid(17),business_id:B,title:'Private',source_filename:'foreign-secret.txt'});
+ const r=await previewBusiness(ctx,recognizeBusinessCommand('তুমি knowledge base বর্তমানে কি কি file save আছে'));
+ assert.equal(r.kind,'business-read');assert.match(r.reply,/২টি/);
+ assert.equal(r.items.find(i=>i.label==='policies.txt').value,'২টি সংযুক্ত আর্টিকেল');
+ assert.ok(r.items.some(i=>i.label==='catalog.csv'));assert.equal(r.items.find(i=>i.label.includes('Source filename ছাড়া')).value,'1');
+ assert.ok(!JSON.stringify(r).includes('foreign-secret'));assert.ok(calls.every(c=>c.mode==='read'));assert.match(r.reply,/মূল ফাইলের storage যাচাই করা হয়নি/);
+});
+
+test('knowledge source list reads multiple pages, handles no filenames and refuses incomplete counts above cap',async()=>{
+ const {ctx,db}=setup();
+ for(let i=0;i<501;i++)db.knowledge_articles.push({id:uuid(100+i),business_id:A,source_filename:'same.txt'});
+ const r=await previewBusiness(ctx,{task:'knowledge-files',language:'en'});
+ assert.equal(r.items.find(i=>i.label==='same.txt').value,'501 linked article(s)');
+ db.knowledge_articles=[{id:uuid(1),business_id:A,source_filename:null}];
+ assert.match((await previewBusiness(ctx,{task:'knowledge-files',language:'en'})).reply,/No source filenames/);
+ for(let i=0;i<5001;i++)db.knowledge_articles.push({id:uuid(100+i),business_id:A,source_filename:'same.txt'});
+ const limited=await previewBusiness(ctx,{task:'knowledge-files',language:'en'});
+ assert.match(limited.reply,/More than 5,000/);assert.equal(limited.items.length,1);
 });

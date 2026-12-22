@@ -1,7 +1,7 @@
 'use client';
 import {useState} from 'react';
 import {Wrench,ArrowRight} from 'lucide-react';
-import type {BusinessInput,BusinessTask} from '@/lib/copilot-business-commands';
+import {READ_TASKS,type BusinessInput,type BusinessTask} from '@/lib/copilot-business-commands';
 export type BusinessItem={label:string;value:string};
 export type BusinessApproval={task:BusinessTask;id:string;token:string;before:BusinessItem[];after:BusinessItem[]};
 const tasks: [BusinessTask,string,string][]=[
@@ -13,7 +13,9 @@ const tasks: [BusinessTask,string,string][]=[
  ['order-cancel','Cancel order','অর্ডার বাতিল'],
  ['price','Change product price','পণ্যের দাম পরিবর্তন'],
  ['stock','Change product stock','পণ্যের স্টক পরিবর্তন'],
+ ['product-list','List products','পণ্যের তালিকা'],
  ['knowledge-list','List knowledge articles','Knowledge Base দেখুন'],
+ ['knowledge-files','List knowledge source files','Knowledge-এর ফাইলের তালিকা'],
  ['knowledge-add','Add knowledge article','নতুন Knowledge যোগ করুন'],
  ['knowledge-edit','Edit knowledge article','Knowledge সম্পাদনা'],
  ['knowledge-delete','Delete knowledge article','Knowledge মুছে ফেলুন'],
@@ -31,10 +33,10 @@ export function CopilotBusinessTools({language,busy,onRun}:{language:'bn'|'en';b
  const set=(key:keyof BusinessInput,value:string)=>setInput(v=>({...v,[key]:value}));
  const identifier=t==='history'||t.startsWith('order-')||t==='price'||t==='stock'||t==='knowledge-edit'||t==='knowledge-delete';
  const knowledge=t==='knowledge-add'||t==='knowledge-edit';
- const read=['counts','report','history','knowledge-list'].includes(t);
+ const read=READ_TASKS.has(t);
  return <div className="mt-3 rounded-xl border border-line bg-canvas">
   <button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} className="flex min-h-12 w-full items-center gap-2 px-3 text-left font-semibold"><Wrench className="text-brand" size={18}/>{tr('Business tools','ব্যবসার কাজ করুন')}<span className="ml-auto text-subtle">{open?'−':'+'}</span></button>
-  {open&&<form className="space-y-3 border-t border-line p-3" onSubmit={e=>{e.preventDefault();const task=tasks.find(v=>v[0]===t)!;onRun(t==='ai-prompt'?{...input,details:input.details??''}:input,tr(task[1],task[2]));}}>
+  {open&&<form className="space-y-3 border-t border-line p-3" onSubmit={e=>{e.preventDefault();const task=tasks.find(v=>v[0]===t)!;onRun(t==='ai-prompt'?{...input,details:input.details??''}:t==='product-list'||t==='knowledge-files'?{...input,language}:input,tr(task[1],task[2]));}}>
    <label className="block text-sm font-semibold">{tr('Choose a task','কাজ বেছে নিন')}<select className={field+' mt-1'} value={t} onChange={e=>setInput({task:e.target.value as BusinessTask})} disabled={busy}>{tasks.map(([value,en,bn])=><option key={value} value={value}>{tr(en,bn)}</option>)}</select></label>
    {identifier&&<label className="block text-sm font-semibold">{t==='order-create'?tr('Customer phone or ID (optional)','কাস্টমারের ফোন বা ID (ঐচ্ছিক)'):t.startsWith('order-')?tr('Exact order number','সঠিক অর্ডার নম্বর'):t==='history'?tr('Phone, #order number or conversation ID','ফোন, #অর্ডার নম্বর অথবা Conversation ID'):t==='price'||t==='stock'?tr('Exact product name, SKU or ID','পণ্যের সঠিক নাম, SKU বা ID'):tr('Exact article title or ID','আর্টিকেলের সঠিক শিরোনাম বা ID')}<input className={field+' mt-1'} value={input.identifier??''} required={t!=='order-create'} maxLength={160} onChange={e=>set('identifier',e.target.value)} disabled={busy}/></label>}
    {t==='report'&&<><p className="text-xs text-subtle">{tr('Leave both dates empty for all time. Date basis: order creation (UTC).','সব সময়ের রিপোর্টে তারিখ ফাঁকা রাখুন। অর্ডার তৈরির সময় (UTC) অনুযায়ী।')}</p><div className="grid gap-2 sm:grid-cols-2">{(['from','to'] as const).map(k=><label key={k} className="block text-sm">{k==='from'?tr('Start date','শুরুর তারিখ'):tr('End date','শেষ তারিখ')}<input type="date" className={field+' mt-1'} value={input[k]??''} onChange={e=>set(k,e.target.value)} disabled={busy}/></label>)}</div></>}
