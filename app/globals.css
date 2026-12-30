@@ -35,14 +35,16 @@ button:disabled {cursor:not-allowed;opacity:.55}
 @media (prefers-reduced-motion:reduce) {* {scroll-behavior:auto!important;transition:none!important}}
 
 @media (max-width:767px) {
- .product-list {overflow:visible}
+ .product-list {overflow:visible;border:0;background:transparent}
  .responsive-products {min-width:0;display:block;width:100%}
  .responsive-products thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .responsive-products tbody {display:grid;gap:1rem;padding:.75rem}
- .responsive-products tr {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid hsl(var(--line));border-radius:.75rem;padding:.5rem}
- .responsive-products td {display:block;min-width:0;padding:.5rem;overflow-wrap:anywhere}
- .responsive-products td::before {content:attr(data-label);display:block;margin-bottom:.35rem;font-size:.65rem;font-weight:700;color:hsl(var(--subtle));text-transform:uppercase}
- .responsive-products td[data-label="Product"],.responsive-products td[data-label="SKU / Category"],.responsive-products td[data-label="Actions"],.responsive-products td[colspan] {grid-column:1/-1}
+ .responsive-products tbody {display:grid;gap:.65rem;padding:0}
+ .responsive-products tr {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid hsl(var(--line));border-radius:1rem;padding:.6rem;background:hsl(var(--panel))}
+ .responsive-products td {display:block;min-width:0;padding:.35rem .45rem;overflow-wrap:anywhere}
+ .responsive-products td::before {content:attr(data-label);display:block;margin-bottom:.25rem;font-size:.65rem;font-weight:700;color:hsl(var(--subtle));text-transform:uppercase}
+ .responsive-products td[data-label="Product"],.responsive-products td[data-label="SKU / Category"],.responsive-products td[colspan] {grid-column:1/-1}
+ .responsive-products td[data-label="Product"]::before,.responsive-products td[data-label="Actions"]::before {display:none}
+ .responsive-products td[data-label="Actions"] {align-self:end;justify-self:end}
  .responsive-products td button {min-height:44px;min-width:44px}
  .responsive-products img {flex-shrink:0}
 }
