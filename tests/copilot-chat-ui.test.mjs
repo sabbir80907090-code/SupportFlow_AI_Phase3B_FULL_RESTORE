@@ -50,3 +50,34 @@ test('history is a closed-by-default native side drawer, never an inline top or 
  assert.doesNotMatch(css,/\.copilot-history-rail\.is-open/);
  assert.doesNotMatch(css,/\.copilot-mobile-history[^{}]*\{display:none/);
 });
+test('ten minutes of inactivity starts a new chat, while activity and unfinished work keep the conversation',()=>{
+ const {COPILOT_IDLE_MS,shouldStartNewCopilotChat,initialCopilotThread,parseCopilotSession}=m.exports;
+ assert.equal(COPILOT_IDLE_MS,600000);
+ const now=Date.parse('2026-12-30T09:00:00Z');
+ const active={now,lastActivityAt:now-599999,hasChat:true,protectedWork:false};
+ assert.equal(shouldStartNewCopilotChat(active),false);
+ assert.equal(shouldStartNewCopilotChat({...active,lastActivityAt:now-600000}),true);
+ assert.equal(shouldStartNewCopilotChat({...active,lastActivityAt:now-600000,protectedWork:true}),false);
+ assert.equal(shouldStartNewCopilotChat({...active,lastActivityAt:now-600000,hasChat:false}),false);
+ assert.equal(shouldStartNewCopilotChat({...active,lastActivityAt:now+1000}),false);
+ const threads=[{id:'recent',title:'Recent',updated_at:new Date(now-599999).toISOString()}];
+ const old=[{...threads[0],updated_at:new Date(now-600000).toISOString()}];
+ assert.equal(initialCopilotThread(threads,null,now),'recent');
+ assert.equal(initialCopilotThread(old,null,now),null);
+ assert.equal(initialCopilotThread(threads,{threadId:null,lastActivityAt:now-1000},now),null);
+ assert.equal(initialCopilotThread(threads,{threadId:'older-selected',lastActivityAt:now-1000},now),'older-selected');
+ assert.equal(initialCopilotThread(threads,{threadId:'older-selected',lastActivityAt:now-600000},now),null);
+ assert.deepEqual(parseCopilotSession(JSON.stringify({threadId:'selected',lastActivityAt:now})),{threadId:'selected',lastActivityAt:now});
+ for(const raw of ['broken','{}','{"threadId":123,"lastActivityAt":5}','{"threadId":null,"lastActivityAt":-1}'])assert.equal(parseCopilotSession(raw),null);
+});
+test('automatic idle reset preserves stored history, protected drafts and approval paths',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ assert.match(ui,/initialCopilotThread\(data\.threads,/);
+ assert.match(ui,/shouldStartNewCopilotChat\(/);
+ assert.match(ui,/onPointerDownCapture=\{markActivity\}/);
+ assert.match(ui,/onInputCapture=\{markActivity\}/);
+ assert.match(ui,/document\.addEventListener\('visibilitychange',checkIdle\)/);
+ assert.match(ui,/protectedWork[\s\S]*?command\.trim\(\)[\s\S]*?approvalUncertain/);
+ assert.match(ui,/clearConversation\(false\);setThreadId\(null\)/);
+ assert.doesNotMatch(ui,/action:'history-delete'/);
+});
