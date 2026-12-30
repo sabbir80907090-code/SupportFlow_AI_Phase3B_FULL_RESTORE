@@ -8,6 +8,7 @@ import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copi
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation} from '@/lib/copilot-smart-read';
 import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
+import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor} from '@/lib/copilot-history';
 export const runtime='nodejs';
 export const maxDuration=60;
 const headers={'Cache-Control':'no-store'};
@@ -128,7 +129,8 @@ async function execute(ctx:Context,approval:Approval){
 // approval. A fresh verified read always runs under the current actor's RLS.
 function withReadContext<T extends {kind:string}>(ctx:Context,result:T,input:BusinessInput){
  const token=result.kind==='business-read'?signReadContext(input,ctx):null;
- return token?{...result,readContext:token}:result;
+ const historyAnchor=result.kind==='business-read'?cleanHistoryAnchor(input,ctx):null;
+ return {...result,...(token?{readContext:token}:{}),...(historyAnchor?{historyAnchor}:{})};
 }
 const localReply=(reply:string)=>NextResponse.json({reply,targets:[],kind:'clarify'},{headers});
 // Verify a named scope against the authenticated selected workspace. No
@@ -147,11 +149,7 @@ async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:Busi
   return NextResponse.json(withReadContext(ctx,{...result,reply:'Workspace: '+workspace.name+' · '+result.reply},input),{headers});
  }catch(e){return fail(e instanceof Error?e.message:'Verified read unavailable.',409)}
 }
-export async function POST(req:NextRequest){
- try{
-  const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
-  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
-  let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,topics:string[]=[]){
   if(input?.action==='business-task'||input?.action==='business-approve'){
    try{return NextResponse.json(input.action==='business-task'?withReadContext(ctx,await previewBusiness(ctx,input.input),input.input):await approveBusiness(ctx,input.token),{headers});}
    catch(e){return fail(e instanceof Error?e.message:'Business action failed.',409)}
@@ -169,11 +167,13 @@ export async function POST(req:NextRequest){
    if(greeting)return localReply(greeting);
    // Continuations are narrow read-only syntax. Bad/stale tokens cannot
    // select arbitrary tools, IDs, a different workspace, or any write.
-   if(recognizeFollowUp(input.command)){
+   // Reopened threads use server-stored verified anchors. Browser tokens
+   // remain a short-lived fallback only when no durable thread is selected.
+   if(!input.threadId&&input.readContext&&!previous)try{previous=readReadContext(input.readContext,ctx);}catch{/* Expired, forged, or different actor. */}
+   const historyFollow=historyFollowUp(input.command,previous);
+   if(recognizeFollowUp(input.command)||historyFollow){
     const bn=/[\u0980-\u09ff]/.test(input.command);
-    let previous:BusinessInput|null=null;
-    if(input.readContext)try{previous=readReadContext(input.readContext,ctx);}catch{/* Expired, forged, or different actor. */}
-    const followUp=resolveReadFollowUp(input.command,previous);
+    const followUp=historyFollow??resolveReadFollowUp(input.command,previous);
     if(!followUp)return localReply(bn?'আগের যাচাইকৃত প্রশ্নটি পাওয়া যায়নি বা এই ফলো-আপ সেখানে প্রযোজ্য নয়। পুরো প্রশ্নটি লিখুন, যেমন "গতকাল কয়টা অর্ডার ছিল?"।':'I do not have a matching verified previous question. Please ask the full question, such as "How many orders yesterday?".');
     return runWorkspaceRead(ctx,null,followUp);
    }
@@ -205,7 +205,7 @@ export async function POST(req:NextRequest){
     const namedRead=recognizeBusinessCommand(named.command);
     if(namedRead&&READ_TASKS.has(namedRead.task))return runWorkspaceRead(ctx,named.name,{...namedRead,language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'});
    }
-   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
@@ -228,5 +228,46 @@ export async function POST(req:NextRequest){
    return NextResponse.json({results},{headers});
   }
   return fail('Unsupported action.');
+}
+export async function POST(req:NextRequest){
+ try{
+  const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
+  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
+  let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+  if(!input||typeof input!=='object'||Array.isArray(input))return fail('Invalid request.');
+  if(input.action==='history-list'){
+   const offset=input.offset??0;
+   if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)return fail('Invalid history page.');
+   try{return NextResponse.json(await listThreads(ctx,offset),{headers});}catch{return fail('Chat history unavailable.',503);}
+  }
+  if(input.action==='history-open'){
+   const before=input.before;
+   if(typeof input.threadId!=='string'||!UUID.test(input.threadId)||before!==undefined&&(!Number.isSafeInteger(before)||before<1))return fail('Invalid history request.');
+   try{
+    const history=await openThread(ctx,input.threadId,before);
+    if(!history)return fail('Chat not available',404);
+    return NextResponse.json({thread:history.thread,turns:history.turns,more:history.more,hasContext:Boolean(history.previous)},{headers});
+   }catch{return fail('Chat history unavailable.',503);}
+  }
+  const persistent=input.history===true;
+  const threadId=persistent?input.threadId??null:null;
+  let previous:BusinessInput|null=null,topics:string[]=[];
+  if(threadId!==null){
+   if(typeof threadId!=='string'||!UUID.test(threadId))return fail('Invalid chat ID.');
+   try{
+    const history=await openThread(ctx,threadId);
+    if(!history)return fail('Chat not available',404);
+    previous=history.previous;topics=history.topics;
+   }catch{return fail('Chat history unavailable. Try again before continuing this chat.',503);}
+  }
+  const response=await dispatch(ctx,input,previous,topics);
+  if(!response.ok)return response;
+  const data=await response.json();
+  if(persistent){
+   try{data.threadId=await appendTurn(ctx,threadId,input,data);data.historySaved=true;}
+   catch{data.historySaved=false;}
+  }
+  delete data.historyAnchor;
+  return NextResponse.json(data,{headers});
  }catch{return fail('Copilot could not complete the request. Verify Inbox before retrying.',503)}
 }
