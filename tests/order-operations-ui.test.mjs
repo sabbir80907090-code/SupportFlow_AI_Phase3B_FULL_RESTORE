@@ -1,0 +1,45 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import ts from 'typescript';
+const src=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
+const helperPath=new URL('../lib/order-operations.ts',import.meta.url);
+const componentPath=new URL('../components/order-operations.tsx',import.meta.url);
+test('fulfillment helper keeps approval separate and only offers valid next stages',async()=>{
+ assert.ok(existsSync(helperPath),'order operations helper missing');
+ const js=ts.transpileModule(readFileSync(helperPath,'utf8'),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
+ const {fulfillmentActions,parsePaymentAmount,orderDisplayStatus}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+ assert.deepEqual(fulfillmentActions('pending','not_started'),[]);
+ assert.deepEqual(fulfillmentActions('confirmed','not_started'),['packing','cancelled']);
+ assert.deepEqual(fulfillmentActions('confirmed','packing'),['shipped','cancelled']);
+ assert.deepEqual(fulfillmentActions('confirmed','shipped'),['delivered','returned']);
+ assert.deepEqual(fulfillmentActions('confirmed','returned'),[]);
+ assert.equal(orderDisplayStatus('pending','delivered'),'pending');
+ assert.equal(orderDisplayStatus('confirmed','not_started'),'confirmed');
+ assert.equal(orderDisplayStatus('confirmed','delivered'),'delivered');
+ for(const v of ['0','-2','1.001','NaN','Infinity','','1e2'])assert.equal(parsePaymentAmount(v),null);
+ assert.equal(parsePaymentAmount('100.05'),100.05);
+});
+test('Orders exposes inline fulfillment and payment tools, source label and existing approvals',()=>{
+ assert.match(src,/fulfillment_status/);
+ assert.match(src,/local_payment_state/);
+ assert.match(src,/<OrderOperations/);
+ assert.match(src,/Source: Website checkout/);
+ assert.match(src,/p_decision:decision/);
+ assert.ok(existsSync(componentPath),'inline order management missing');
+ const comp=readFileSync(componentPath,'utf8');
+ for(const rpc of ['set_order_fulfillment','set_order_payment_method','record_order_payment','get_order_payment_summary'])assert.ok(comp.includes(rpc),rpc);
+ assert.match(comp,/p_request_id/);
+ assert.match(comp,/does not transfer money/);
+ assert.match(comp,/Courier owes business/);
+ assert.match(comp,/Website-reported payment/);
+});
+test('notification actions filter workspace pending/courier queues and known low stock',()=>{
+ assert.match(src,/business_courier_attention_ids/);
+ assert.match(src,/loadAttentionOrders\('pending'\)/);
+ assert.match(src,/onOpenCourierIssues/);
+ assert.match(src,/onPendingChanged/);
+ assert.match(src,/stockAttentionKey/);
+ const products=readFileSync(new URL('../components/product-management.tsx',import.meta.url),'utf8');
+ assert.match(products,/status==='attention'&&p\.is_active&&p\.stock_quantity!==null&&p\.stock_quantity<=5/);
+});

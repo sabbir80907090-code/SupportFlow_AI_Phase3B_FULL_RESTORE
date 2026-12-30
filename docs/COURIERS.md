@@ -1,5 +1,7 @@
 # Courier setup and address labels
 
+**Phase 1 update:** See [Courier shipments](COURIER_SHIPMENTS.md) for the new REDX booking/tracking and manual tracking workflow. The remainder of this document is the historical setup-only checkpoint.
+
 Checkpoint: 30 October 2026 (Asia/Dhaka).
 
 ## Implemented

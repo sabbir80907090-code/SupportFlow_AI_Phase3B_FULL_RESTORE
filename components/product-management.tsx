@@ -8,10 +8,10 @@ import {getSupabase} from '@/lib/supabase';
 type Product={id:string;name:string;description:string|null;sku:string|null;category:string|null;price:number;currency:string;stock_quantity:number|null;is_active:boolean;image_path:string|null};
 const field='w-full min-w-0 min-h-11 rounded-xl border border-line bg-canvas px-3 py-2.5 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 sm:text-sm';
 const empty={name:'',description:'',sku:'',category:'',price:'',currency:'BDT',stock_quantity:'',is_active:true};
-export function ProductManagement({businessId,role}:{businessId:string;role:string}){
- return <ProductManagementWorkspace key={businessId} businessId={businessId} role={role}/>;
+export function ProductManagement({businessId,role,stockAttentionKey=0}:{businessId:string;role:string;stockAttentionKey?:number}){
+ return <ProductManagementWorkspace key={businessId} businessId={businessId} role={role} stockAttentionKey={stockAttentionKey}/>;
 }
-function ProductManagementWorkspace({businessId,role}:{businessId:string;role:string}){
+function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{businessId:string;role:string;stockAttentionKey:number}){
  const canEdit=role==='owner'||role==='admin';
  const [selectedIds,setSelectedIds]=useState<Set<string>>(()=>new Set());
  const [selectMode,setSelectMode]=useState(false);
@@ -115,7 +115,8 @@ function ProductManagementWorkspace({businessId,role}:{businessId:string;role:st
   }
  }
  const categories=Array.from(new Set(items.map(p=>p.category?.trim()).filter((value):value is string=>!!value))).sort((a,b)=>a.localeCompare(b));
- const visible=items.filter(p=>(p.name+' '+(p.sku??'')+' '+(p.category??'')).toLowerCase().includes(search.trim().toLowerCase())&&(category==='all'||p.category?.trim()===category)&&(status==='all'||(status==='active'&&p.is_active)||(status==='inactive'&&!p.is_active)||(status==='out'&&p.stock_quantity===0)||(status==='unknown'&&p.stock_quantity===null)||(status==='low'&&p.stock_quantity!==null&&p.stock_quantity>0&&p.stock_quantity<=5))).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):sort==='stock'?(a.stock_quantity??Infinity)-(b.stock_quantity??Infinity):0);
+ useEffect(()=>{if(stockAttentionKey){setSearch('');setCategory('all');setStatus('attention');setSort('stock');setFiltersOpen(true);}},[stockAttentionKey]);
+ const visible=items.filter(p=>(p.name+' '+(p.sku??'')+' '+(p.category??'')).toLowerCase().includes(search.trim().toLowerCase())&&(category==='all'||p.category?.trim()===category)&&(status==='all'||(status==='active'&&p.is_active)||(status==='inactive'&&!p.is_active)||(status==='out'&&p.stock_quantity===0)||(status==='unknown'&&p.stock_quantity===null)||(status==='low'&&p.stock_quantity!==null&&p.stock_quantity>0&&p.stock_quantity<=5)||(status==='attention'&&p.is_active&&p.stock_quantity!==null&&p.stock_quantity<=5))).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):sort==='stock'?(a.stock_quantity??Infinity)-(b.stock_quantity??Infinity):0);
  const hasFilters=!!search||category!=='all'||status!=='all'||sort!=='newest';
  const selected=visible.filter(p=>selectedIds.has(p.id));
  const allSelected=visible.length>0&&selected.length===visible.length;
@@ -189,7 +190,7 @@ function ProductManagementWorkspace({businessId,role}:{businessId:string;role:st
    <button type="button" aria-expanded={filtersOpen} aria-controls="product-advanced-filters" onClick={()=>setFiltersOpen(v=>!v)} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-sm font-semibold text-ink hover:bg-canvas"><SlidersHorizontal size={16} aria-hidden="true"/>Filters{(category!=='all'||status!=='all'||sort!=='newest')&&<span className="h-2 w-2 rounded-full bg-brand" aria-hidden="true"/>}</button>
   </div>
   <div id="product-advanced-filters" hidden={!filtersOpen}>
-   <div className="grid gap-2 sm:grid-cols-3"><label className="text-sm">Category<select className={field+' mt-1'} value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All categories</option>{categories.map(c=><option key={c} value={c}>{c}</option>)}</select></label><label className="text-sm">Product status<select className={field+' mt-1'} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All products</option><option value="active">AI active</option><option value="inactive">AI inactive</option><option value="out">Out of stock</option><option value="low">Low stock (1–5)</option><option value="unknown">Stock unknown</option></select></label><label className="text-sm">Sort by<select className={field+' mt-1'} value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="stock">Lowest stock first</option></select></label></div>
+   <div className="grid gap-2 sm:grid-cols-3"><label className="text-sm">Category<select className={field+' mt-1'} value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All categories</option>{categories.map(c=><option key={c} value={c}>{c}</option>)}</select></label><label className="text-sm">Product status<select className={field+' mt-1'} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All products</option><option value="active">AI active</option><option value="inactive">AI inactive</option><option value="out">Out of stock</option><option value="low">Low stock (1–5)</option><option value="attention">Stock alerts (active, 0–5)</option><option value="unknown">Stock unknown</option></select></label><label className="text-sm">Sort by<select className={field+' mt-1'} value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="stock">Lowest stock first</option></select></label></div>
   </div>
   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-subtle"><span aria-live="polite">{loading?'Loading catalogue…':`${visible.length} of ${items.length} products${items.length===500?' · latest 500 loaded':''}`}</span>{hasFilters&&<button type="button" className="min-h-10 px-2 font-semibold text-brand" onClick={()=>{setSearch('');setCategory('all');setStatus('all');setSort('newest');}}>Clear filters</button>}</div>
  </div>
