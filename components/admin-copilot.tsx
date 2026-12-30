@@ -9,9 +9,9 @@ import {getSupabase} from '@/lib/supabase';
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
 type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
-type Preview={reply:string;targets:Target[];single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview';businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
+type Preview={reply:string;targets:Target[];readContext?:string;single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview';businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
 type Turn={role:'admin';text:string}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
-type Request={action:'preview';command:string;stockContext:boolean}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
+type Request={action:'preview';command:string;stockContext:boolean;readContext?:string|null}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
 const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-sm font-semibold text-ink hover:border-brand hover:bg-canvas disabled:opacity-50';
 const primary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50';
 const field='w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-base text-ink outline-none focus:border-brand';
@@ -30,6 +30,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  const [identifier,setIdentifier]=useState(''),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[now,setNow]=useState(0);
  const [lastRequest,setLastRequest]=useState<{request:Request;label:string}|null>(null);
  const [approvalUncertain,setApprovalUncertain]=useState(false);
+ const [readContext,setReadContext]=useState<string|null>(null);
  const lock=useRef(false),dialog=useRef<HTMLDialogElement>(null),composer=useRef<HTMLTextAreaElement>(null),guidedInput=useRef<HTMLInputElement>(null),latest=useRef<HTMLDivElement>(null);
  const targets=preview?.targets??[];
  const eligible=targets.filter(t=>available(t,now)&&!results.some(r=>r.id===t.id));
@@ -65,7 +66,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  async function approveBusiness(){
   const approval=preview?.businessApproval;
   if(!approval||lock.current||!window.confirm(tr('Apply this exact change to your workspace?', 'এই নির্দিষ্ট পরিবর্তনটি Workspace-এ কার্যকর করবেন?')))return;
-  setBusy('approve');lock.current=true;setError('');
+  setBusy('approve');lock.current=true;setError('');setReadContext(null);
   try{
    const data=await ask({action:'business-approve',token:approval.token}) as Preview;
    setPreview(data);setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setLastRequest(null);
@@ -80,11 +81,11 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  }
  async function run(request:Request,label:string){
   if(lock.current||!mayDiscard())return;
-  lock.current=true;setBusy('preview');setError('');setPreview(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
+  lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
   setLastRequest({request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
   try{
    const data=await ask(request) as Preview;
-   setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);
+   setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);setReadContext(typeof data.readContext==='string'?data.readContext:null);
   }catch(e){
    setError(e instanceof Error?e.message:'Request failed.');
   }finally{lock.current=false;setBusy(null);}
@@ -95,7 +96,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  }
  function reset(){
   if(lock.current||!mayDiscard())return;
-  setTurns([]);setPreview(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
+  setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
  }
  function toggle(id:string){setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):preview?.single?[id]:[...prev,id]);}
  async function approve(){
@@ -103,7 +104,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   // Send only the signed, currently selected previews; the server rechecks every approval.
   const tokens=chosen.filter(t=>available(t,Date.now())).map(t=>t.token!);
   if(tokens.length!==chosen.length){setConfirming(false);setNow(Date.now());return;}
-  setConfirming(false);lock.current=true;setBusy('approve');setError('');
+  setConfirming(false);lock.current=true;setBusy('approve');setError('');setReadContext(null);
   try{
    const data=await ask({action:'approve',tokens});
    const returned:Result[]=data.results??[];
@@ -141,7 +142,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   if(error.includes('Order count unavailable'))return 'অর্ডারের সংখ্যা পাওয়া যাচ্ছে না। আবার চেষ্টা করুন অথবা Orders খুলুন।';
   if(error.includes('expired or invalid'))return 'খসড়ার মেয়াদ শেষ হয়েছে বা আর বৈধ নেই। নতুন প্রিভিউ তৈরি করুন। আগে পাঠানোর চেষ্টা করে থাকলে Inbox যাচাই করুন।';
   if(error.includes('Configure an enabled AI'))return 'AI setup থেকে একটি AI মডেল চালু করুন। চাইলে নম্বর দিয়ে মেসেজ তৈরির সুবিধা ব্যবহার করুন।';
-  if(error.includes('AI could not interpret'))return 'নির্দেশটি বোঝা যায়নি। একটি নির্দিষ্ট নম্বর ও কী বলতে হবে লিখুন।';
+  if(error.includes('AI could not interpret'))return 'নির্দেশটি পুরোপুরি বোঝা যায়নি। একটি নির্দিষ্ট প্রশ্ন করুন, যেমন আজ কয়টা অর্ডার আছে বা পণ্যের তালিকা দেখাও।';
   if(error.includes('valid phone'))return 'সঠিক ফোন নম্বর বা #অর্ডার নম্বর এবং মেসেজ লিখুন।';
   if(error.includes('Too many matches'))return 'অনেকগুলো চ্যাট মিলেছে। নির্দিষ্ট #অর্ডার নম্বর ব্যবহার করুন।';
   if(error.includes('access required')||error.includes('Sign in again'))return 'অনুগ্রহ করে Owner, Admin বা Moderator অ্যাকাউন্টে আবার লগইন করুন।';
@@ -214,10 +215,14 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
    </div>}
    {error&&<div role="alert" className={panel+' space-y-2 p-3 sm:p-4'}><p className="flex items-start gap-2 text-sm font-semibold text-rose-700 dark:text-rose-300"><AlertCircle size={18} className="shrink-0"/>{errorText()}</p>{language==='bn'&&<details className="text-xs text-subtle"><summary>{tr('Details','বিস্তারিত')}</summary>{error}</details>}{approvalUncertain?<p className="text-sm text-subtle">{tr('Do not create another message until you check Inbox; the previous request may already be queued.','আগের মেসেজ পাঠানোর তালিকায় থাকতে পারে। Inbox না দেখে আবার মেসেজ তৈরি করবেন না।')}</p>:lastRequest&&<button type="button" className={secondary} disabled={Boolean(busy)} onClick={()=>void run(lastRequest.request,lastRequest.label)}>{tr('Try again','আবার চেষ্টা করুন')}</button>}</div>}
   </div>
-  <form className={panel+' copilot-composer shrink-0 p-3 sm:p-4 shadow-soft'} onSubmit={e=>{e.preventDefault();if(command.trim())void run({action:'preview',command,stockContext},command);}}>
+  <form className={panel+' copilot-composer shrink-0 p-3 sm:p-4 shadow-soft'} onSubmit={e=>{e.preventDefault();if(command.trim())void run({action:'preview',command,stockContext,readContext},command);}}>
    <div className="mb-1 flex flex-wrap items-center justify-between gap-1"><label htmlFor="copilot-command" className="block text-sm font-bold">{tr('Ask AI Copilot','AI-কে নির্দেশ দিন')}</label>
    {!turns.length&&!guided&&<button type="button" className="flex min-h-11 items-center gap-1.5 text-left text-xs font-semibold text-brand hover:underline sm:text-sm" disabled={Boolean(busy)} onClick={()=>{setCommand(tr('Tell customer #ORDER_NUMBER: Sorry, your product is out of stock.','#অর্ডার_নম্বর-এর কাস্টমারকে বলো: দুঃখিত, আপনার প্রোডাক্ট শেষ হয়ে গেছে।'));composer.current?.focus();}}><Plus size={16} className="shrink-0"/>{tr('Use example','উদাহরণ দেখুন')}</button>}</div>
-   <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} placeholder={tr('e.g. Total customers, cancel order #123456, or message a customer…','যেমন: মোট কাস্টমার কতটি আছে, অর্ডার 123456 বাতিল করো…')} className={field+' resize-y'} disabled={Boolean(busy)}/>
+   <div className="mb-2 flex flex-wrap gap-1.5" aria-label={tr('Suggested read-only questions','শুধু তথ্য দেখার উদাহরণ')}>
+    {[tr('How many confirmed orders today?','আজকের কনফার্ম অর্ডার কয়টা?'),tr('Business overview','ব্যবসার অবস্থা কেমন?'),tr('Last 7 days sales report','গত ৭ দিনের সেলস রিপোর্ট')].map(example=><button key={example} type="button" disabled={Boolean(busy)} className="rounded-full border border-line bg-canvas px-2.5 py-1.5 text-xs leading-4 text-subtle hover:border-brand hover:text-brand disabled:opacity-50" onClick={()=>{setCommand(example);composer.current?.focus();}}>{example}</button>)}
+   </div>
+   {readContext&&<p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-brand"><CheckCircle2 size={14}/>{tr('You can follow up on the previous verified answer, e.g. “Yesterday?”.','আগের যাচাইকৃত উত্তরের ভিত্তিতে ফলো-আপ করতে পারেন, যেমন “গতকাল?”।')}</p>}
+   <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} placeholder={tr('e.g. Orders today, business overview, or message a customer…','যেমন: আজ কয়টা অর্ডার, ব্যবসার সারাংশ, বা কাস্টমারকে মেসেজ…')} className={field+' resize-y'} disabled={Boolean(busy)}/>
    <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="flex max-w-md items-start gap-1.5 text-xs leading-5 text-subtle"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand"/>{tr('Commands may be processed by your AI provider. Never enter passwords or API keys.','নির্দেশ AI প্রোভাইডারের কাছে যেতে পারে। পাসওয়ার্ড বা API key লিখবেন না।')}</p><button type="submit" className={primary+' shrink-0 sm:min-w-36'} disabled={Boolean(busy)||!command.trim()}>{busy?<LoaderCircle size={17} className="animate-spin"/>:<Send size={17}/>} {busy?tr('Working…','কাজ চলছে…'):tr('Ask Copilot','নির্দেশ দিন')}</button></div>
   </form>
   <dialog ref={dialog} aria-labelledby="copilot-confirm-title" onCancel={e=>{e.preventDefault();setConfirming(false);}} className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60">

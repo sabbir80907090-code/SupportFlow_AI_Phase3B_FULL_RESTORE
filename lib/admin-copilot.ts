@@ -42,7 +42,7 @@ export function formatOrderCount(question:OrderCountQuestion,count:number){
 }
 // A model only selects a fixed read capability. No model-supplied tenant ID,
 // arbitrary SQL, result text, write action, or unsupported parameter is accepted.
-export const AI_READ_TOOLS=['product-count','product-list','product-detail','customer-count','order-count','order-status','report','knowledge-count','knowledge-list','knowledge-files','knowledge-detail','conversation-count','message-count','history'] as const;
+export const AI_READ_TOOLS=['overview','product-count','product-list','product-detail','customer-count','order-count','order-status','report','knowledge-count','knowledge-list','knowledge-files','knowledge-detail','conversation-count','message-count','history'] as const;
 export type AiReadTool=typeof AI_READ_TOOLS[number];
 export const PRODUCT_COUNT_FILTERS=['all','active','in-stock','out-of-stock'] as const;
 export type ProductCountFilter=typeof PRODUCT_COUNT_FILTERS[number];
@@ -103,7 +103,7 @@ function parseBusinessReadIntent(data:Record<string,unknown>,command:string):AiB
   if(typeof data.filter!=='string'||!PRODUCT_COUNT_FILTERS.includes(data.filter as ProductCountFilter))throw Error('Unsupported product filter');
   intent.filter=data.filter as ProductCountFilter;
  }
- const temporal=/\b(?:today|yesterday|tomorrow|last\s+(?:week|month|year|day)|this\s+(?:week|month|year)|recent(?:ly)?)\b|আজ|গতকাল|আগামীকাল|গত\s*(?:সপ্তাহ|মাস|বছর)|এই\s*(?:সপ্তাহ|মাস|বছর)/i.test(command);
+ const temporal=/\b(?:today|yesterday|tomorrow|last\s+(?:(?:[0-9]+\s+)?(?:weeks?|months?|years?|days?))|past\s+[0-9]+\s+days?|this\s+(?:week|month|year)|recent(?:ly)?)\b|আজ|গতকাল|আগামীকাল|গত\s*(?:সপ্তাহ|মাস|বছর|[০-৯0-9]+\s*দিন)|শেষ\s*[০-৯0-9]+\s*দিন|এই\s*(?:সপ্তাহ|মাস|বছর)/i.test(command);
  if(temporal)throw Error('Ask with explicit start and end dates');
  const inputHasDates=/\d{4}-\d{2}-\d{2}/.test(normalizeIdentifier(command));
  if(data.from!==undefined||data.to!==undefined||inputHasDates){
