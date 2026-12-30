@@ -2,13 +2,21 @@
 import {useEffect,useRef,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
 import {needsReply,needsAttention,waitMinutes,sortByPriority,matchesInboxQueue,type InboxQueue} from '@/lib/inbox-priority';
-import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Clock,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2} from 'lucide-react';
+import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound} from 'lucide-react';
 
 type Conversation={id:string;channel:string;sender_id:string;display_name:string;ai_paused:boolean;last_message_at:string|null;last_inbound_at:string|null;last_outbound_at:string|null;assigned_to:string|null};
 type Message={id:string;direction:string;text:string;kind:string;created_at:string;event_id:string;deleted_at:string|null;telegram_delivery:{bot:string;chat:string;message:string}|null};
 type ReplyDraft={text:string;requestId:string};
 type Queued={id:string;text:string;status:string};
 const formatTime=(value:string)=>new Date(value).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const dayKey=(value:string|Date)=>new Date(value).toDateString();
+function dateLabel(value:string,now=new Date()){
+ const d=new Date(value),yesterday=new Date(now);yesterday.setDate(now.getDate()-1);
+ return dayKey(d)===dayKey(now)?'Today':dayKey(d)===dayKey(yesterday)?'Yesterday':d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})});
+}
+const listTime=(value:string)=>dateLabel(value)==='Today'?formatTime(value):dateLabel(value);
+const initials=(name:string)=>name.trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]??'').join('').toUpperCase()||'?';
+const channelClass=(channel:string)=>['telegram','website','whatsapp','messenger'].includes(channel)?channel:'other';
 const channelName=(name:string)=>name==='telegram'?'Telegram':name==='website'?'Website':name.charAt(0).toUpperCase()+name.slice(1);
 
 export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;role:'owner'|'admin'|'agent';onDraftChange?:(dirty:boolean)=>void}){
@@ -29,6 +37,7 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
  useEffect(()=>{onDraftChange?.(Object.values(drafts).some(d=>d.text.trim().length>0))},[drafts,onDraftChange]);
  useEffect(()=>()=>onDraftChange?.(false),[onDraftChange]);
  const [search,setSearch]=useState('');
+ const [filtersOpen,setFiltersOpen]=useState(false);
  const [error,setError]=useState('');
  const [tick,setTick]=useState(0);
  const [loading,setLoading]=useState(true);
@@ -76,14 +85,17 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
  const unassignedReplies=conversations.filter(c=>matchesInboxQueue(c,'unassigned',userId)).length;
  const myChats=conversations.filter(c=>!!userId&&c.assigned_to===userId).length;
  const filtered=(priorityReady?sortByPriority(conversations.filter(c=>(!deliveryReviewOnly||deliveryReviewIds.includes(c.id))&&(channel==='all'||c.channel===channel)&&(mode==='all'||(mode==='human'?c.ai_paused:!c.ai_paused))&&matchesInboxQueue(c,priority,userId)&&(`${c.display_name} ${c.sender_id}`.toLowerCase().includes(search.trim().toLowerCase()))),now):conversations.filter(c=>(!deliveryReviewOnly||deliveryReviewIds.includes(c.id))&&(channel==='all'||c.channel===channel)&&(mode==='all'||(mode==='human'?c.ai_paused:!c.ai_paused))&&(`${c.display_name} ${c.sender_id}`.toLowerCase().includes(search.trim().toLowerCase()))));
- return <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
-  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-   <div><h2 className="text-left text-base font-bold tracking-tight text-ink">Conversations</h2><p className="mt-1 text-left text-xs text-subtle">Latest 100 chats · counts apply to this list.</p></div>
-   <button type="button" onClick={()=>setTick(n=>n+1)} className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-4 py-2.5 text-sm font-medium text-ink transition hover:bg-canvas"><RefreshCw size={15}/> Refresh</button>
-  </div>
+ const hasExtraFilters=channel!=='all'||mode!=='all';
+ const hasFilters=!!search||priority!=='all'||hasExtraFilters||deliveryReviewOnly;
+ function clearFilters(){setSearch('');setChannel('all');setMode('all');setPriority('all');setDeliveryReviewOnly(false);setFiltersOpen(false);}
+ return <div className="inbox-root">
   {error&&<p role="alert" className="flex items-center gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-500"><AlertCircle size={16}/>{error}</p>}
-  <div className="grid min-h-0 flex-1 overflow-hidden lg:rounded-2xl lg:border lg:border-line lg:bg-panel lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
-   <aside className={`min-w-0 rounded-xl border border-line bg-panel lg:rounded-none lg:border-0 lg:border-r ${active?'hidden lg:flex':'flex'} flex-col`}>
+  <div className={`inbox-layout ${active?'has-thread':''}`}>
+   <aside className="inbox-list-pane" aria-label="Conversations">
+    <div className="inbox-list-header">
+     <div className="min-w-0"><h2 className="text-xl font-bold tracking-tight text-ink">Conversations</h2><p className="mt-1 text-xs text-subtle">{loading?'Loading chats…':!priorityReady?'Recent chats':pendingReplies>0?`${pendingReplies} ${pendingReplies===1?'needs':'need'} a reply`:'You’re all caught up'} · {conversations.length} recent</p></div>
+     <button type="button" onClick={()=>setTick(n=>n+1)} title="Refresh conversations" aria-label="Refresh conversations" className="inbox-icon-button"><RefreshCw size={18}/></button>
+    </div>
     {role!=='agent'&&deliveryReviewCount>0&&
      <div role="status" aria-live="polite" className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs">
       <AlertCircle size={17} className="shrink-0 text-amber-600 dark:text-amber-400"/>
@@ -97,51 +109,48 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
       }} className="min-h-11 shrink-0 rounded-lg border border-amber-500/40 bg-panel px-3 font-semibold text-ink hover:opacity-80">{deliveryReviewOnly?'Show all':'Review'}</button>
      </div>}
     {role!=='agent'&&deliveryReviewError&&<p role="status" className="border-b border-line px-3 py-2 text-xs text-subtle">Delivery check unavailable. Use Refresh to retry.</p>}
-    <div className="space-y-2 border-b border-line p-3">
-     <div className="grid grid-cols-2 gap-1.5" aria-label="Inbox priority filters">
-      {([['all','All',conversations.length],['attention','Needs Reply',pendingReplies],['mine','My Chats',myChats],['unassigned','Unassigned',unassignedReplies]] as const).map(([value,label,count])=>
-       <button type="button" key={value} disabled={!priorityReady&&value!=='all'} aria-pressed={priority===value}
-        onClick={()=>setPriority(value)} className={`flex min-h-11 flex-col items-center justify-center rounded-lg px-1.5 py-2 text-center text-xs font-semibold transition disabled:opacity-50 ${priority===value?'bg-brand text-white':'border border-line bg-canvas text-ink hover:border-brand'}`}>
-        <span>{label}</span><span className="mt-0.5 text-[11px] opacity-75">{count}</span>
-       </button>)}
+    <div className="inbox-list-controls">
+     <div className="inbox-search-row">
+      <label className="inbox-search"><Search size={17} className="shrink-0 text-subtle"/><input aria-label="Search conversations" placeholder="Search customer or ID" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" aria-label="Clear search" onClick={()=>setSearch('')} className="inbox-icon-button"><X size={16}/></button>}</label>
+      <button type="button" title="Channel and AI filters" aria-label="Channel and AI filters" aria-expanded={filtersOpen} aria-controls="inbox-extra-filters" onClick={()=>setFiltersOpen(v=>!v)} className={`inbox-icon-button inbox-filter-button ${hasExtraFilters?'is-active':''}`}><SlidersHorizontal size={18}/>{hasExtraFilters&&<span className="inbox-filter-dot"/>}</button>
      </div>
-     <p role="status" className="text-xs leading-relaxed text-subtle">{priority==='unassigned'?'Needs a reply · no teammate assigned. Open a chat and choose Take chat.':priority==='mine'?'Chats you are handling. Resume AI when your work is done.':priority==='attention'?'Human handoffs first, then longest waiting in each group.':'Human handoffs and waiting replies appear first.'}</p>
-     <label className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-canvas px-3"><Search size={16} className="shrink-0 text-subtle"/><input aria-label="Search conversations" placeholder="Search customer or ID" value={search} onChange={e=>setSearch(e.target.value)} className="min-w-0 w-full bg-transparent py-2.5 text-sm text-ink outline-none"/></label>
-     <details className="rounded-lg border border-line bg-canvas/40" key={businessId}>
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-3 text-xs font-medium text-subtle"><span>Filters {channel!=='all'||mode!=='all'?'· Active':''}</span><span className="flex items-center gap-1">{channel==='all'?'All channels':channelName(channel)} <span aria-hidden="true">⌄</span></span></summary>
-      <div className="space-y-2 border-t border-line p-3">
-       <label className="block text-xs text-subtle">Channel<select aria-label="Filter channel" className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink" value={channel} onChange={e=>setChannel(e.target.value)}>{['all','telegram','messenger','whatsapp','website'].map(c=><option key={c} value={c}>{c==='all'?'All channels':channelName(c)}</option>)}</select></label>
-       <label className="block text-xs text-subtle">AI status<select aria-label="Filter AI mode" className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink" value={mode} onChange={e=>setMode(e.target.value)}><option value="all">All conversations</option><option value="human">Human takeover</option><option value="ai">AI not paused</option></select></label>
-       {(channel!=='all'||mode!=='all')&&<button type="button" onClick={()=>{setChannel('all');setMode('all')}} className="min-h-10 text-xs font-semibold text-brand underline">Clear extra filters</button>}
-      </div>
-     </details>
-     {(search||priority!=='all'||deliveryReviewOnly)&&<button type="button" className="min-h-8 text-xs text-brand underline" onClick={()=>{setSearch('');setChannel('all');setMode('all');setPriority('all');setDeliveryReviewOnly(false)}}>Clear filters</button>}
+     <div className="inbox-queue-tabs" aria-label="Inbox priority filters">
+      {([['all','All',conversations.length],['attention','Needs reply',pendingReplies],['mine','Mine',myChats],['unassigned','Unassigned',unassignedReplies]] as const).map(([value,label,count])=>
+       <button type="button" key={value} disabled={!priorityReady&&value!=='all'} aria-pressed={priority===value} onClick={()=>setPriority(value)} className="inbox-queue-tab"><span>{label}</span><span className="inbox-count">{count}</span></button>)}
+     </div>
+     <div id="inbox-extra-filters" hidden={!filtersOpen} className="inbox-extra-filters">
+      <label className="block text-xs font-semibold text-subtle">Channel<select aria-label="Filter channel" className="inbox-filter-select" value={channel} onChange={e=>setChannel(e.target.value)}>{['all','telegram','messenger','whatsapp','website'].map(c=><option key={c} value={c}>{c==='all'?'All channels':channelName(c)}</option>)}</select></label>
+      <label className="block text-xs font-semibold text-subtle">Reply mode<select aria-label="Filter AI mode" className="inbox-filter-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="all">All modes</option><option value="human">Human mode</option><option value="ai">AI not paused</option></select></label>
+      {hasExtraFilters&&<button type="button" onClick={()=>{setChannel('all');setMode('all')}} className="min-h-11 text-xs font-semibold text-brand">Reset extra filters</button>}
+     </div>
+     <div className="inbox-list-caption"><span role="status">{loading?'Loading…':`${filtered.length} ${filtered.length===1?'conversation':'conversations'}`}{hasExtraFilters?` · ${channel==='all'?'All channels':channelName(channel)}`:''}</span>{hasFilters?<button type="button" className="inbox-reset" onClick={clearFilters}>Clear filters</button>:<span>Recent 100 · priority first</span>}</div>
     </div>
-    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2">
-     {filtered.map(c=><button type="button" key={c.id} aria-current={selected===c.id?true:undefined} onClick={()=>setSelected(c.id)} className={`flex w-full items-start gap-3 rounded-xl p-3 text-left transition ${selected===c.id?'bg-brand/15 ring-1 ring-brand/30':'hover:bg-canvas'}`}>
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand/15 text-sm font-bold text-ink">{c.display_name.trim().charAt(0).toUpperCase()||'?'}</span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-ink">{c.display_name||'Unnamed customer'}</span><span className="mt-1 block truncate text-xs text-subtle" title={c.sender_id}>{channelName(c.channel)}</span>{c.last_message_at&&<time dateTime={c.last_message_at} className="mt-1 block text-[11px] text-subtle">{new Date(c.last_message_at).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</time>}{(!!drafts[c.id]?.text||needsReply(c)||!!c.assigned_to||c.ai_paused)&&<span className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Conversation status">
-       {drafts[c.id]?.text&&<span className="inline-flex max-w-full rounded-md bg-brand/10 px-2 py-1 text-xs leading-4 text-brand">Draft reply</span>}
-       {needsReply(c)&&<span className={`inline-flex max-w-full rounded-md px-2 py-1 text-xs leading-4 ${needsAttention(c,now)?'bg-amber-500/10 font-semibold text-amber-600 dark:text-amber-400':'bg-brand/10 text-brand'}`}>{c.ai_paused?`Human reply needed · ${waitMinutes(c,now)}m`:`Waiting ${waitMinutes(c,now)}m`}</span>}
-       {c.assigned_to&&<span className="inline-flex max-w-full rounded-md border border-line bg-canvas px-2 py-1 text-xs leading-4 text-subtle">{c.assigned_to===userId?'Assigned to me':'Assigned to teammate'}</span>}
-       {c.ai_paused&&!needsReply(c)&&<span className="inline-flex max-w-full rounded-md bg-amber-500/10 px-2 py-1 text-xs leading-4 text-amber-600 dark:text-amber-400">Human mode</span>}
-      </span>}</span>
+    <div className="inbox-list-scroll">
+     {filtered.map(c=><button type="button" key={c.id} aria-current={selected===c.id?true:undefined} onClick={()=>{setSelected(c.id);setFiltersOpen(false)}} className="inbox-conversation-row">
+      <span className="inbox-avatar">{initials(c.display_name)}<span className={`inbox-channel-mark channel-${channelClass(c.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span>
+      <span className="inbox-row-main">
+       <span className="inbox-row-line"><span className="inbox-customer-name">{c.display_name||'Unnamed customer'}</span>{c.last_message_at&&<time title={new Date(c.last_message_at).toLocaleString()} dateTime={c.last_message_at} className="inbox-row-time">{listTime(c.last_message_at)}</time>}</span>
+       <span className="inbox-row-line"><span className="inbox-channel-label">{channelName(c.channel)} · {c.ai_paused?'Human mode':'AI not paused'}</span>{needsReply(c)&&<span className={`inbox-waiting ${needsAttention(c,now)?'is-urgent':''}`}>Needs reply</span>}</span>
+       {(!!drafts[c.id]?.text||!!c.assigned_to)&&<span className="inbox-row-tags">{drafts[c.id]?.text&&<span className="inbox-draft-tag">Draft</span>}{c.assigned_to&&<span>{c.assigned_to===userId?'Assigned to you':'Assigned to teammate'}</span>}</span>}
+       {needsReply(c)&&<span className="inbox-row-tags">{c.ai_paused?'Human reply needed · ':''}Waiting {waitMinutes(c,now)}m</span>}
+      </span><ChevronRight className="inbox-row-chevron" size={16} aria-hidden="true"/>
      </button>)}
      {!loading&&!filtered.length&&<div className="grid justify-items-center gap-2 px-5 py-10 text-center text-subtle">
        <Inbox size={26}/>
        <p className="text-sm font-semibold text-ink">{conversations.length===0?'No conversations yet':deliveryReviewOnly?'No recent delivery checks':search||channel!=='all'||mode!=='all'?'No matching conversations':priority==='unassigned'?'No unassigned replies':priority==='mine'?'No chats assigned to you':priority==='attention'?'No replies waiting':'No matching conversations'}</p>
        <p className="max-w-[240px] text-xs leading-relaxed">{conversations.length===0?'Messages from your connected channels will appear here.':deliveryReviewOnly?'Some delivery checks may be in older conversations outside this latest-100 list. Check the provider before replying again.':search||channel!=='all'||mode!=='all'?'Try clearing your search or filters.':priority==='unassigned'?'Unanswered chats without a teammate will appear here.':priority==='mine'?'Open a conversation and choose Take chat to see it here.':priority==='attention'?'New unanswered messages will appear here automatically.':'Try clearing your filters.'}</p>
-       {conversations.length>0&&(search||channel!=='all'||mode!=='all'||priority!=='all'||deliveryReviewOnly)&&<button type="button" className="min-h-11 rounded-lg border border-line px-4 text-xs font-semibold text-brand" onClick={()=>{setSearch('');setChannel('all');setMode('all');setPriority('all');setDeliveryReviewOnly(false)}}>Show all conversations</button>}
+       {conversations.length>0&&(search||channel!=='all'||mode!=='all'||priority!=='all'||deliveryReviewOnly)&&<button type="button" className="min-h-11 rounded-lg border border-line px-4 text-xs font-semibold text-brand" onClick={clearFilters}>Show all conversations</button>}
       </div>}
      {loading&&!filtered.length&&<p className="p-5 text-center text-sm text-subtle">Loading conversations…</p>}
     </div>
    </aside>
-   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={()=>setSelected('')}/>:<div className="hidden min-h-[440px] flex-col items-center justify-center gap-3 p-8 text-center text-subtle lg:flex"><MessageCircle size={36}/><p className="font-medium">Select a conversation</p><p className="text-sm">Choose a customer to view their messages.</p></div>}
+   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={()=>setSelected('')}/>:<div className="inbox-empty-thread"><span className="inbox-empty-icon"><MessageCircle size={32}/></span><p className="text-lg font-bold text-ink">Select a conversation</p><p className="max-w-xs text-sm leading-relaxed">Choose a customer from the list to read and reply to their messages.</p></div>}
   </div>
  </div>
 }
 function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,back,draft,requestId,editDraft}:{conversation:Conversation;businessId:string;tick:number;role:'owner'|'admin'|'agent';userId:string;priorityReady:boolean;draft:string;requestId:string|undefined;editDraft:(text:string,reset?:boolean)=>void;refresh:()=>void;back:()=>void}){
  const [messages,setMessages]=useState<Message[]>([]),[queued,setQueued]=useState<Queued[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[newMessages,setNewMessages]=useState(false);
+ const composerRef=useRef<HTMLTextAreaElement|null>(null);
  const endRef=useRef<HTMLDivElement|null>(null),nearBottom=useRef(true),firstLoad=useRef(true),locked=useRef(false);
  const [deletingId,setDeletingId]=useState<string|null>(null);
  const [loadingOlder,setLoadingOlder]=useState(false),[hasOlder,setHasOlder]=useState(true);
@@ -183,21 +192,25 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
  useEffect(()=>{if(loading)return;if(firstLoad.current||nearBottom.current){scrollToLatest();firstLoad.current=false;}else setNewMessages(true);},[latestMessage,latestQueued,loading]);
  const assignedElsewhere=!!conversation.assigned_to&&conversation.assigned_to!==userId;
  const canReply=!!userId&&!assignedElsewhere;
+ useEffect(()=>{const el=composerRef.current;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,128)+'px';}},[draft,canReply]);
+ const visibleMessages=messages.filter(m=>!m.deleted_at);
+ const handleLabel=priorityReady?(assignedElsewhere?(role==='agent'?'Assigned to teammate':'Take over chat'):conversation.ai_paused&&conversation.assigned_to===userId?'Resume AI':'Take chat'):(conversation.ai_paused?'Resume AI':'Pause AI');
+ const isResuming=handleLabel==='Resume AI';
  async function send(e:React.FormEvent){e.preventDefault();const db=getSupabase();if(!db||locked.current||!canReply||!draft.trim()||!requestId)return;locked.current=true;setBusy(true);setError('');try{const {error}=await db.rpc('queue_support_reply',{p_conversation_id:conversation.id,p_text:draft.trim(),p_request_id:requestId});if(error)throw error;editDraft('',true);nearBottom.current=true;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false)}}
  async function pause(){const db=getSupabase();if(!db||locked.current||!userId||(assignedElsewhere&&role==='agent'))return;locked.current=true;setBusy(true);setError('');try{const {error}=await db.rpc('set_support_pause',{p_conversation_id:conversation.id,p_paused:priorityReady?(assignedElsewhere||!conversation.assigned_to?true:!conversation.ai_paused):!conversation.ai_paused});if(error)throw error;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false)}}
- return <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-  <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
-   <div className="flex min-w-0 items-center gap-3"><button type="button" aria-label="Back to conversations" onClick={back} className="min-h-11 min-w-11 rounded-lg p-1.5 text-subtle hover:bg-canvas lg:hidden"><ChevronLeft size={20}/></button><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand/15 font-bold text-ink">{conversation.display_name.trim().charAt(0).toUpperCase()||'?'}</span><div className="min-w-0"><h3 className="truncate text-sm font-bold text-ink sm:text-base">{conversation.display_name}</h3><p className="truncate text-xs text-subtle">{channelName(conversation.channel)} · {conversation.ai_paused?'AI paused — human mode':'AI not paused'}</p></div></div>
-   <button type="button" disabled={busy||!userId||(assignedElsewhere&&role==='agent')} onClick={pause} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-ink hover:opacity-80 disabled:opacity-50">{conversation.ai_paused&&conversation.assigned_to===userId&&!assignedElsewhere?<Play size={14}/>:<Pause size={14}/>} {priorityReady?(assignedElsewhere?(role==='agent'?'Assigned to teammate':'Take over chat'):conversation.ai_paused&&conversation.assigned_to===userId?'Resume AI':'Take chat'):(conversation.ai_paused?'Resume AI':'Pause AI')}</button>
+ return <section className="inbox-thread" aria-label="Conversation">
+  <header className="inbox-thread-header">
+   <div className="inbox-thread-person"><button type="button" aria-label="Back to conversations" onClick={back} className="inbox-icon-button inbox-back"><ChevronLeft size={22}/></button><span className="inbox-avatar">{initials(conversation.display_name)}<span className={`inbox-channel-mark channel-${channelClass(conversation.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span><div className="min-w-0"><h3 className="truncate text-base font-bold text-ink">{conversation.display_name||'Unnamed customer'}</h3><div className="inbox-thread-subline"><span>{channelName(conversation.channel)}</span><span className={`inbox-mode-badge ${conversation.ai_paused?'is-human':''}`}>{conversation.ai_paused?<UserRound size={12}/>:<Bot size={12}/>} {conversation.ai_paused?'Human mode':'AI not paused'}</span></div></div></div>
+   <button type="button" disabled={busy||!userId||(assignedElsewhere&&role==='agent')} onClick={pause} className={`inbox-handoff ${isResuming?'is-resume':''}`}>{isResuming?<Play size={15}/>:<Pause size={15}/>} {handleLabel}</button>
   </header>
-  {conversation.assigned_to&&<p className="px-4 py-1 text-xs text-subtle">{conversation.assigned_to===userId?'You are handling this conversation.':'A teammate is handling this conversation.'} {assignedElsewhere&&role==='agent'?'Ask an Owner or Admin to transfer it.':''}</p>}
-  <div onScroll={e=>{const el=e.currentTarget;nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(nearBottom.current)setNewMessages(false)}} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-canvas/30 p-4 sm:p-6">
+  {conversation.assigned_to&&<p className="inbox-assignment">{conversation.assigned_to===userId?'You are handling this chat.':'A teammate is handling this chat.'} {assignedElsewhere&&role==='agent'?'Ask an Owner or Admin to transfer it.':''}</p>}
+  <div onScroll={e=>{const el=e.currentTarget;nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(nearBottom.current)setNewMessages(false)}} className="inbox-message-scroll">
    {loading&&<p role="status" className="py-12 text-center text-sm text-subtle">Loading messages…</p>}
    {!loading&&!loadError&&!messages.some(m=>!m.deleted_at)&&!queued.length&&<p className="py-12 text-center text-sm text-subtle">No messages in this conversation yet.</p>}
    {hasOlder&&messages.length>0&&<button type="button" disabled={loadingOlder} onClick={()=>void loadOlder()} className="mx-auto block min-h-11 rounded-xl border border-line px-4 text-sm text-brand">{loadingOlder?'Loading older messages…':'Load older messages'}</button>}
-   {messages.filter(m=>!m.deleted_at).map(m=><div key={m.id} className={`flex ${m.direction==='outbound'?'justify-end':'justify-start'}`}><div className={`min-w-0 max-w-[92%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[78%] ${m.direction==='outbound'?'rounded-br-md bg-brand text-white':'rounded-bl-md border border-line bg-panel text-ink'}`}><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{m.text}</p>{m.direction==='outbound'&&userId&&(
-     <details name="reply-actions" className="mt-1 ml-auto w-fit text-right">
-      <summary aria-label="Reply options" className="ml-auto flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-lg hover:bg-white/15 focus-visible:outline [&::-webkit-details-marker]:hidden">
+   {visibleMessages.map((m,index)=><div key={m.id}>{(index===0||dayKey(m.created_at)!==dayKey(visibleMessages[index-1].created_at))&&<div className="inbox-date-divider"><span>{dateLabel(m.created_at)}</span></div>}<div className={`inbox-message-row ${m.direction==='outbound'?'is-outbound':''}`}><div className="inbox-message-bubble"><p className="inbox-message-text">{m.text}</p><div className="inbox-message-meta"><time dateTime={m.created_at}>{formatTime(m.created_at)}</time>{m.direction==='outbound'&&m.event_id.startsWith('outbox:')&&<span title="Published to chat or accepted by the messaging provider; this does not confirm it was read." className="inline-flex items-center gap-1"><CheckCircle2 size={12}/>Sent</span>}{m.direction==='outbound'&&userId&&(
+     <details name="reply-actions" className="inbox-reply-actions">
+      <summary aria-label="Reply options" className="inbox-icon-button list-none [&::-webkit-details-marker]:hidden">
        <MoreHorizontal size={20} aria-hidden="true"/>
       </summary>
       <button type="button" disabled={busy} onClick={event=>{
@@ -207,16 +220,19 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
        <Trash2 size={15} aria-hidden="true"/> Delete
       </button>
      </details>
-    )}<p className="mt-2 flex items-center justify-end gap-1 text-[11px] opacity-70"><Clock size={11}/>{new Date(m.created_at).toLocaleDateString([],{month:'short',day:'numeric'})+' · '+formatTime(m.created_at)}{m.direction==='outbound'&&m.event_id.startsWith('outbox:')&&<span title="Published to chat or accepted by the messaging provider; this does not confirm it was read."> · Sent</span>}</p></div></div>)}
-   {queued.map(q=><div key={q.id} className="flex justify-end"><div className="max-w-[92%] rounded-2xl rounded-br-md border border-amber-500/50 bg-amber-500/10 px-4 py-3 sm:max-w-[78%]"><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{q.text}</p><p className="mt-2 text-xs text-amber-600">{q.status==='claimed'?'Sending…':q.status==='needs_review'?'Delivery unconfirmed — needs review':q.status==='queued'?'Waiting to send':'Status unavailable'}</p>{q.status==='needs_review'&&<p className="mt-1 text-xs text-subtle">The provider did not confirm delivery. Check the conversation in {channelName(conversation.channel)} before sending again to avoid a duplicate.</p>}</div></div>)}
+    )}</div></div></div></div>)}
+   {queued.map(q=><div key={q.id} className="inbox-message-row is-outbound"><div className="inbox-message-bubble is-queued"><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{q.text}</p><p className="mt-2 text-xs text-amber-600">{q.status==='claimed'?'Sending…':q.status==='needs_review'?'Delivery unconfirmed — needs review':q.status==='queued'?'Waiting to send':'Status unavailable'}</p>{q.status==='needs_review'&&<p className="mt-1 text-xs text-subtle">The provider did not confirm delivery. Check the conversation in {channelName(conversation.channel)} before sending again to avoid a duplicate.</p>}</div></div>)}
    <div ref={endRef}/>
   </div>
   {deletingId&&<div role="dialog" aria-modal="true" aria-label="Confirm delete message" className="mx-4 my-2 rounded-xl border border-rose-500/40 bg-panel p-4 text-sm"><p className="font-semibold text-ink">Delete this sent reply?</p><p className="mt-1 text-subtle">This hides the reply in BartaCare. A delivered copy may still be visible to the customer.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={()=>setDeletingId(null)} className="min-h-11 rounded-lg border border-line px-4">Cancel</button><button type="button" disabled={busy} onClick={()=>void deleteMessage(deletingId)} className="min-h-11 rounded-lg bg-rose-600 px-4 font-semibold text-white">{busy?'Deleting…':'Delete from inbox'}</button>{canDeleteOnTelegram&&<button type="button" disabled={busy} onClick={()=>void deleteMessage(deletingId,true)} className="min-h-11 rounded-lg border border-rose-500 px-4">Delete from Telegram and inbox</button>}</div></div>}
   {newMessages&&<button type="button" onClick={scrollToLatest} className="mx-auto my-2 min-h-10 rounded-full border border-brand px-4 text-sm text-brand">View latest messages ↓</button>}
   {loadError&&<p role="alert" className="mx-4 mt-2 text-sm text-rose-500">Could not refresh messages. <button type="button" onClick={refresh} className="underline">Try again</button></p>}
   {error&&<p role="alert" className="mx-4 mt-2 text-sm text-rose-500">{error}</p>}
-  <form onSubmit={send} className="flex items-end gap-3 border-t border-line bg-panel p-3 sm:p-4"><textarea aria-label="Reply" required maxLength={conversation.channel==='messenger'?2000:4096} rows={3} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder="Write a message…" className="max-h-40 min-h-[48px] min-w-0 flex-1 resize-none rounded-xl border border-line bg-canvas px-3 py-3 text-sm text-ink outline-none focus:border-brand"/><button type="submit" aria-label={busy?'Queueing reply':'Send reply'} disabled={busy||!canReply||!draft.trim()} className="inline-flex h-12 shrink-0 items-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"><Send size={16}/><span>{busy?'Queueing…':'Send'}</span></button></form>
-  <p className="px-4 pb-3 text-xs text-subtle">{draft.length}/{conversation.channel==='messenger'?2000:4096} · Ctrl/⌘ + Enter to send. A manual reply takes an unclaimed chat and pauses AI. Drafts stay while switching chats; leaving Inbox or reloading clears them.</p>
+  <div className="inbox-composer">
+   {!canReply?<p className="inbox-composer-note">{assignedElsewhere?'A teammate is handling this chat. '+(role==='agent'?'Ask an admin to transfer it.':'Take over chat to reply.'):'Verifying your access…'}</p>:(!conversation.ai_paused||!conversation.assigned_to)&&<p className="inbox-composer-note"><Bot size={14} className="shrink-0"/>{conversation.ai_paused?'Sending a reply assigns this chat to you.':'Sending a manual reply takes the chat and pauses AI.'}</p>}
+   <form onSubmit={send} className="inbox-composer-form"><textarea ref={composerRef} aria-label="Reply" required maxLength={conversation.channel==='messenger'?2000:4096} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?'Write a reply…':'Reply unavailable'} className="inbox-composer-input"/><button type="submit" aria-label={busy?'Queueing reply':'Send reply'} disabled={busy||!canReply||!draft.trim()} className="inbox-send-button"><Send size={19}/><span className="sr-only">{busy?'Queueing…':'Send'}</span></button></form>
+   <div className="inbox-composer-footer"><span>{draft?'Draft kept in this Inbox session':'Ctrl/⌘ + Enter to send'}</span>{draft.length>0&&<span>{draft.length}/{conversation.channel==='messenger'?2000:4096}</span>}</div>
+  </div>
  </section>
 }
 
