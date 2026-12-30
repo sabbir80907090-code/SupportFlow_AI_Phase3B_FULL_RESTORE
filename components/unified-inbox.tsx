@@ -1,13 +1,16 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
 import {needsReply,needsAttention,waitMinutes,sortByPriority,matchesInboxQueue,type InboxQueue} from '@/lib/inbox-priority';
-import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound} from 'lucide-react';
+import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound,Copy} from 'lucide-react';
 
 type Conversation={id:string;channel:string;sender_id:string;display_name:string;ai_paused:boolean;last_message_at:string|null;last_inbound_at:string|null;last_outbound_at:string|null;assigned_to:string|null};
 type Message={id:string;direction:string;text:string;kind:string;created_at:string;event_id:string;deleted_at:string|null;telegram_delivery:{bot:string;chat:string;message:string}|null};
 type ReplyDraft={text:string;requestId:string};
 type Queued={id:string;text:string;status:string};
+type MessagePreview={text:string;direction:string};
+const compactText=(text:string)=>text.replace(/\s+/g,' ').trim();
+function waitingTime(minutes:number){return minutes<1?'just now':minutes<60?`${minutes}m`:minutes<1440?`${Math.floor(minutes/60)}h ${minutes%60}m`:`${Math.floor(minutes/1440)}d ${Math.floor(minutes%1440/60)}h`;}
 const formatTime=(value:string)=>new Date(value).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const dayKey=(value:string|Date)=>new Date(value).toDateString();
 function dateLabel(value:string,now=new Date()){
@@ -21,6 +24,9 @@ const channelName=(name:string)=>name==='telegram'?'Telegram':name==='website'?'
 
 export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;role:'owner'|'admin'|'agent';onDraftChange?:(dirty:boolean)=>void}){
  const [conversations,setConversations]=useState<Conversation[]>([]);
+ const [previews,setPreviews]=useState<Record<string,MessagePreview>>({});
+ const [sort,setSort]=useState<'priority'|'newest'>('priority');
+ const rowRefs=useRef<Record<string,HTMLButtonElement|null>>({});
  const [selected,setSelected]=useState('');
  const [channel,setChannel]=useState('all');
  const [mode,setMode]=useState('all');
@@ -40,22 +46,43 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [error,setError]=useState('');
  const [tick,setTick]=useState(0);
- const [loading,setLoading]=useState(true);
+ const [loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false);
  useEffect(()=>{const timer=setInterval(()=>{if(document.visibilityState==='visible')setTick(n=>n+1)},10000);return()=>clearInterval(timer)},[]);
- useEffect(()=>{let live=true;const db=getSupabase();if(!db){setLoading(false);setError('Inbox is unavailable. Reload the page and sign in again.');return;}
-  db.from('support_conversations').select('id,channel,sender_id,display_name,ai_paused,last_message_at,assigned_to,last_inbound_at,last_outbound_at').eq('business_id',businessId).order('last_message_at',{ascending:false}).limit(100).then(({data,error})=>{
-   if(!live)return;setLoading(false);
-   if(error){
-    // An unapplied migration must never break the existing working Inbox.
-    db.from('support_conversations').select('id,channel,sender_id,display_name,ai_paused,last_message_at').eq('business_id',businessId).order('last_message_at',{ascending:false}).limit(100).then(({data:oldData,error:oldError})=>{
+ useEffect(()=>{let live=true;const db=getSupabase();if(!db){setLoading(false);setRefreshing(false);setError('Inbox is unavailable. Reload the page and sign in again.');return;}
+  setRefreshing(true);
+  async function load(){
+   try{
+    const {data,error}=await db!.from('support_conversations').select('id,channel,sender_id,display_name,ai_paused,last_message_at,assigned_to,last_inbound_at,last_outbound_at').eq('business_id',businessId).order('last_message_at',{ascending:false}).limit(100);
+    if(!live)return;
+    let rows:Conversation[];
+    if(error){
+     // An unapplied migration must never break the existing working Inbox.
+     const {data:oldData,error:oldError}=await db!.from('support_conversations').select('id,channel,sender_id,display_name,ai_paused,last_message_at').eq('business_id',businessId).order('last_message_at',{ascending:false}).limit(100);
      if(!live)return;
+     if(oldError)throw oldError;
      setPriorityReady(false);setPriority('all');
-     if(oldError){setError(oldError.message);return;}
-     const legacy=(oldData??[]).map(c=>({...c,assigned_to:null,last_inbound_at:null,last_outbound_at:null}));
-     setConversations(legacy);setSelected(prev=>prev&&legacy.some(c=>c.id===prev)?prev:'');setError('');
-    });
-   }else{setPriorityReady(true);setError('');setConversations((data??[]) as Conversation[]);setSelected(prev=>prev===''?'':(data??[]).some(c=>c.id===prev)?prev:'')}
-  });return()=>{live=false}
+     rows=(oldData??[]).map(c=>({...c,assigned_to:null,last_inbound_at:null,last_outbound_at:null}));
+    }else{setPriorityReady(true);rows=(data??[]) as Conversation[];}
+    setError('');setConversations(rows);
+    setSelected(prev=>prev&&rows.some(c=>c.id===prev)?prev:'');
+    setLoading(false);setRefreshing(false);
+    // Optional, read-only enrichment. One non-deleted message per already-listed
+    // conversation, never another tenant's messages and never provider credentials.
+    // A schema/cache/network error must not break conversation listing.
+    const ids=rows.map(row=>row.id);
+    if(!ids.length){setPreviews({});return;}
+    try{
+     const {data:latest,error:previewError}=await db!.from('support_conversations').select('id,support_messages(text,direction)').eq('business_id',businessId).in('id',ids).is('support_messages.deleted_at',null).order('created_at',{ascending:false,referencedTable:'support_messages'}).order('id',{ascending:false,referencedTable:'support_messages'}).limit(1,{referencedTable:'support_messages'});
+     if(!live)return;
+     if(previewError){setPreviews({});return;}
+     const next:Record<string,MessagePreview>={};
+     for(const row of latest??[]){const message=row.support_messages?.[0];if(message)next[row.id]=message;}
+     setPreviews(next);
+    }catch{if(live)setPreviews({});}
+   }catch{if(live)setError('Could not refresh conversations. Please try again.');}
+   finally{if(live){setLoading(false);setRefreshing(false);}}
+  }
+  void load();return()=>{live=false};
  },[businessId,tick]);
  // Read-only, tenant-scoped delivery monitoring. Only Owner/Admin see the summary.
  // Select only conversation IDs: never fetch provider credentials or message text.
@@ -84,17 +111,20 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
  const pendingReplies=conversations.filter(needsReply).length;
  const unassignedReplies=conversations.filter(c=>matchesInboxQueue(c,'unassigned',userId)).length;
  const myChats=conversations.filter(c=>!!userId&&c.assigned_to===userId).length;
- const filtered=(priorityReady?sortByPriority(conversations.filter(c=>(!deliveryReviewOnly||deliveryReviewIds.includes(c.id))&&(channel==='all'||c.channel===channel)&&(mode==='all'||(mode==='human'?c.ai_paused:!c.ai_paused))&&matchesInboxQueue(c,priority,userId)&&(`${c.display_name} ${c.sender_id}`.toLowerCase().includes(search.trim().toLowerCase()))),now):conversations.filter(c=>(!deliveryReviewOnly||deliveryReviewIds.includes(c.id))&&(channel==='all'||c.channel===channel)&&(mode==='all'||(mode==='human'?c.ai_paused:!c.ai_paused))&&(`${c.display_name} ${c.sender_id}`.toLowerCase().includes(search.trim().toLowerCase()))));
- const hasExtraFilters=channel!=='all'||mode!=='all';
+ const query=search.trim().toLowerCase();
+ const matches=conversations.filter(c=>(!deliveryReviewOnly||deliveryReviewIds.includes(c.id))&&(channel==='all'||c.channel===channel)&&(mode==='all'||(mode==='human'?c.ai_paused:!c.ai_paused))&&(!priorityReady||matchesInboxQueue(c,priority,userId))&&([`${c.display_name} ${c.sender_id}`,previews[c.id]?.text??''].some(value=>value.toLowerCase().includes(query))));
+ const filtered=priorityReady&&sort==='priority'?sortByPriority(matches,now):matches;
+ const hasExtraFilters=channel!=='all'||mode!=='all'||sort==='newest';
  const hasFilters=!!search||priority!=='all'||hasExtraFilters||deliveryReviewOnly;
- function clearFilters(){setSearch('');setChannel('all');setMode('all');setPriority('all');setDeliveryReviewOnly(false);setFiltersOpen(false);}
+ function clearFilters(){setSearch('');setChannel('all');setMode('all');setPriority('all');setSort('priority');setDeliveryReviewOnly(false);setFiltersOpen(false);}
+ function backToList(){setSelected('');requestAnimationFrame(()=>rowRefs.current[selected]?.focus({preventScroll:true}));}
  return <div className="inbox-root">
-  {error&&<p role="alert" className="flex items-center gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-500"><AlertCircle size={16}/>{error}</p>}
+  {error&&<p role="alert" className="flex items-center gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-500"><AlertCircle size={16} className="shrink-0"/><span className="flex-1">{error}</span><button type="button" disabled={refreshing} onClick={()=>setTick(n=>n+1)} className="min-h-11 shrink-0 px-2 font-semibold underline">Retry</button></p>}
   <div className={`inbox-layout ${active?'has-thread':''}`}>
    <aside className="inbox-list-pane" aria-label="Conversations">
     <div className="inbox-list-header">
      <div className="min-w-0"><h2 className="text-xl font-bold tracking-tight text-ink">Conversations</h2><p className="mt-1 text-xs text-subtle">{loading?'Loading chats…':!priorityReady?'Recent chats':pendingReplies>0?`${pendingReplies} ${pendingReplies===1?'needs':'need'} a reply`:'You’re all caught up'} · {conversations.length} recent</p></div>
-     <button type="button" onClick={()=>setTick(n=>n+1)} title="Refresh conversations" aria-label="Refresh conversations" className="inbox-icon-button"><RefreshCw size={18}/></button>
+     <button type="button" onClick={()=>setTick(n=>n+1)} title="Refresh conversations" aria-label="Refresh conversations" disabled={refreshing} className="inbox-icon-button"><RefreshCw size={18} className={refreshing?'animate-spin':''}/></button>
     </div>
     {role!=='agent'&&deliveryReviewCount>0&&
      <div role="status" aria-live="polite" className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs">
@@ -104,61 +134,75 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
        <p className="mt-0.5 text-subtle">Check the provider before sending again.</p>
       </div>
       <button type="button" aria-pressed={deliveryReviewOnly} onClick={()=>{
-       if(!deliveryReviewOnly){setSearch('');setChannel('all');setMode('all');setPriority('all')}
+       if(!deliveryReviewOnly){setSearch('');setChannel('all');setMode('all');setPriority('all');setSort('priority')}
        setDeliveryReviewOnly(v=>!v);
       }} className="min-h-11 shrink-0 rounded-lg border border-amber-500/40 bg-panel px-3 font-semibold text-ink hover:opacity-80">{deliveryReviewOnly?'Show all':'Review'}</button>
      </div>}
     {role!=='agent'&&deliveryReviewError&&<p role="status" className="border-b border-line px-3 py-2 text-xs text-subtle">Delivery check unavailable. Use Refresh to retry.</p>}
     <div className="inbox-list-controls">
      <div className="inbox-search-row">
-      <label className="inbox-search"><Search size={17} className="shrink-0 text-subtle"/><input aria-label="Search conversations" placeholder="Search customer or ID" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" aria-label="Clear search" onClick={()=>setSearch('')} className="inbox-icon-button"><X size={16}/></button>}</label>
-      <button type="button" title="Channel and AI filters" aria-label="Channel and AI filters" aria-expanded={filtersOpen} aria-controls="inbox-extra-filters" onClick={()=>setFiltersOpen(v=>!v)} className={`inbox-icon-button inbox-filter-button ${hasExtraFilters?'is-active':''}`}><SlidersHorizontal size={18}/>{hasExtraFilters&&<span className="inbox-filter-dot"/>}</button>
+      <label className="inbox-search"><Search size={17} className="shrink-0 text-subtle"/><input aria-label="Search conversations" aria-description="Search by customer, ID or latest message" placeholder="Search chats" title="Search by customer, ID or latest message" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" aria-label="Clear search" onClick={()=>setSearch('')} className="inbox-icon-button"><X size={16}/></button>}</label>
+      <button type="button" title="Channel and AI filters" aria-label="Channel and AI filters" aria-expanded={filtersOpen} aria-controls="inbox-extra-filters" onClick={()=>setFiltersOpen(v=>!v)} className={`inbox-icon-button inbox-filter-button !w-auto gap-1.5 px-2.5 ${hasExtraFilters?'is-active':''}`}><SlidersHorizontal size={17}/><span className="text-xs font-semibold">Filters</span>{hasExtraFilters&&<span className="inbox-filter-dot"/>}</button>
      </div>
-     <div className="inbox-queue-tabs" aria-label="Inbox priority filters">
-      {([['all','All',conversations.length],['attention','Needs reply',pendingReplies],['mine','Mine',myChats],['unassigned','Unassigned',unassignedReplies]] as const).map(([value,label,count])=>
+     <div className="inbox-queue-tabs !grid !grid-cols-2" aria-label="Inbox priority filters">
+      {([['all','All',conversations.length],['attention','Needs reply',pendingReplies],['mine','My chats',myChats],['unassigned','Unassigned',unassignedReplies]] as const).map(([value,label,count])=>
        <button type="button" key={value} disabled={!priorityReady&&value!=='all'} aria-pressed={priority===value} onClick={()=>setPriority(value)} className="inbox-queue-tab"><span>{label}</span><span className="inbox-count">{count}</span></button>)}
      </div>
      <div id="inbox-extra-filters" hidden={!filtersOpen} className="inbox-extra-filters">
       <label className="block text-xs font-semibold text-subtle">Channel<select aria-label="Filter channel" className="inbox-filter-select" value={channel} onChange={e=>setChannel(e.target.value)}>{['all','telegram','messenger','whatsapp','website'].map(c=><option key={c} value={c}>{c==='all'?'All channels':channelName(c)}</option>)}</select></label>
-      <label className="block text-xs font-semibold text-subtle">Reply mode<select aria-label="Filter AI mode" className="inbox-filter-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="all">All modes</option><option value="human">Human mode</option><option value="ai">AI not paused</option></select></label>
-      {hasExtraFilters&&<button type="button" onClick={()=>{setChannel('all');setMode('all')}} className="min-h-11 text-xs font-semibold text-brand">Reset extra filters</button>}
+      <label className="block text-xs font-semibold text-subtle">AI replies<select aria-label="Filter AI mode" className="inbox-filter-select" value={mode} onChange={e=>setMode(e.target.value)}><option value="all">All modes</option><option value="human">AI paused</option><option value="ai">AI not paused</option></select></label>
+      <label className="col-span-2 block text-xs font-semibold text-subtle">Sort by<select aria-label="Sort conversations" className="inbox-filter-select" value={sort} onChange={e=>setSort(e.target.value==='newest'?'newest':'priority')}><option value="priority">Needs reply first</option><option value="newest">Newest first</option></select></label>
+      <div className="col-span-2 flex items-center justify-between gap-2">
+       <button type="button" disabled={!hasExtraFilters} onClick={()=>{setChannel('all');setMode('all');setSort('priority')}} className="min-h-11 px-1 text-xs font-semibold text-brand disabled:opacity-40">Reset filters</button>
+       <button type="button" onClick={()=>setFiltersOpen(false)} className="min-h-11 rounded-xl bg-brand px-4 text-sm font-semibold text-white">Done</button>
+      </div>
      </div>
-     <div className="inbox-list-caption"><span role="status">{loading?'Loading…':`${filtered.length} ${filtered.length===1?'conversation':'conversations'}`}{hasExtraFilters?` · ${channel==='all'?'All channels':channelName(channel)}`:''}</span>{hasFilters?<button type="button" className="inbox-reset" onClick={clearFilters}>Clear filters</button>:<span>Recent 100 · priority first</span>}</div>
+     <div className="inbox-list-caption"><span role="status">{loading?'Loading…':`${filtered.length} ${filtered.length===1?'conversation':'conversations'}`}{channel!=='all'?` · ${channelName(channel)}`:''}</span>{hasFilters?<button type="button" className="inbox-reset" onClick={clearFilters}>Clear filters</button>:<span>{conversations.length===100?'Latest 100 · ':''}{priorityReady?'Needs reply first':'Most recent first'}</span>}</div>
     </div>
     <div className="inbox-list-scroll">
-     {filtered.map(c=><button type="button" key={c.id} aria-current={selected===c.id?true:undefined} onClick={()=>{setSelected(c.id);setFiltersOpen(false)}} className="inbox-conversation-row">
+     {filtered.map(c=><button type="button" key={c.id} ref={el=>{rowRefs.current[c.id]=el;}} aria-current={selected===c.id?true:undefined} onClick={()=>{setSelected(c.id);setFiltersOpen(false)}} className="inbox-conversation-row">
       <span className="inbox-avatar">{initials(c.display_name)}<span className={`inbox-channel-mark channel-${channelClass(c.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span>
       <span className="inbox-row-main">
        <span className="inbox-row-line"><span className="inbox-customer-name">{c.display_name||'Unnamed customer'}</span>{c.last_message_at&&<time title={new Date(c.last_message_at).toLocaleString()} dateTime={c.last_message_at} className="inbox-row-time">{listTime(c.last_message_at)}</time>}</span>
-       <span className="inbox-row-line"><span className="inbox-channel-label">{channelName(c.channel)} · {c.ai_paused?'Human mode':'AI not paused'}</span>{needsReply(c)&&<span className={`inbox-waiting ${needsAttention(c,now)?'is-urgent':''}`}>Needs reply</span>}</span>
-       {(!!drafts[c.id]?.text||!!c.assigned_to)&&<span className="inbox-row-tags">{drafts[c.id]?.text&&<span className="inbox-draft-tag">Draft</span>}{c.assigned_to&&<span>{c.assigned_to===userId?'Assigned to you':'Assigned to teammate'}</span>}</span>}
-       {needsReply(c)&&<span className="inbox-row-tags">{c.ai_paused?'Human reply needed · ':''}Waiting {waitMinutes(c,now)}m</span>}
+       <span className="inbox-row-preview block truncate text-sm leading-snug text-subtle">
+        {drafts[c.id]?.text.trim()?<><span className="font-semibold text-brand">Draft: </span>{compactText(drafts[c.id].text)}</>:previews[c.id]?<>{previews[c.id].direction==='outbound'&&<span className="font-medium">Latest reply: </span>}{compactText(previews[c.id].text)}</>:<span className="text-xs">{c.last_message_at?'Open chat to view messages':'No messages yet'}</span>}
+       </span>
+       <span className="inbox-row-line"><span className="inbox-channel-label" title={c.ai_paused?'AI paused for this chat':'AI is not paused for this chat'}>{channelName(c.channel)} · {c.ai_paused?'AI paused':'AI not paused'}</span>{needsReply(c)&&<span className={`inbox-waiting ${needsAttention(c,now)?'is-urgent':''}`}>Needs reply</span>}</span>
+       {(c.assigned_to||needsReply(c))&&<span className="inbox-row-tags">{c.assigned_to&&<span>{c.assigned_to===userId?'Assigned to you':'Assigned to teammate'}</span>}{needsReply(c)&&<span>Waiting {waitingTime(waitMinutes(c,now))}</span>}</span>}
       </span><ChevronRight className="inbox-row-chevron" size={16} aria-hidden="true"/>
      </button>)}
      {!loading&&!filtered.length&&<div className="grid justify-items-center gap-2 px-5 py-10 text-center text-subtle">
        <Inbox size={26}/>
        <p className="text-sm font-semibold text-ink">{conversations.length===0?'No conversations yet':deliveryReviewOnly?'No recent delivery checks':search||channel!=='all'||mode!=='all'?'No matching conversations':priority==='unassigned'?'No unassigned replies':priority==='mine'?'No chats assigned to you':priority==='attention'?'No replies waiting':'No matching conversations'}</p>
-       <p className="max-w-[240px] text-xs leading-relaxed">{conversations.length===0?'Messages from your connected channels will appear here.':deliveryReviewOnly?'Some delivery checks may be in older conversations outside this latest-100 list. Check the provider before replying again.':search||channel!=='all'||mode!=='all'?'Try clearing your search or filters.':priority==='unassigned'?'Unanswered chats without a teammate will appear here.':priority==='mine'?'Open a conversation and choose Take chat to see it here.':priority==='attention'?'New unanswered messages will appear here automatically.':'Try clearing your filters.'}</p>
+       <p className="max-w-[240px] text-xs leading-relaxed">{conversations.length===0?'Messages from your connected channels will appear here.':deliveryReviewOnly?'Some delivery checks may be in older conversations outside this latest-100 list. Check the provider before replying again.':search||channel!=='all'||mode!=='all'?'Try a customer name, ID or recent message, or clear the filters.':priority==='unassigned'?'Unanswered chats without a teammate will appear here.':priority==='mine'?'Open a conversation and choose Take chat to see it here.':priority==='attention'?'New unanswered messages will appear here automatically.':'Try clearing your filters.'}</p>
        {conversations.length>0&&(search||channel!=='all'||mode!=='all'||priority!=='all'||deliveryReviewOnly)&&<button type="button" className="min-h-11 rounded-lg border border-line px-4 text-xs font-semibold text-brand" onClick={clearFilters}>Show all conversations</button>}
       </div>}
      {loading&&!filtered.length&&<p className="p-5 text-center text-sm text-subtle">Loading conversations…</p>}
     </div>
    </aside>
-   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={()=>setSelected('')}/>:<div className="inbox-empty-thread"><span className="inbox-empty-icon"><MessageCircle size={32}/></span><p className="text-lg font-bold text-ink">Select a conversation</p><p className="max-w-xs text-sm leading-relaxed">Choose a customer from the list to read and reply to their messages.</p></div>}
+   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={backToList}/>:<div className="inbox-empty-thread"><span className="inbox-empty-icon"><MessageCircle size={32}/></span><p className="text-lg font-bold text-ink">Select a conversation</p><p className="max-w-xs text-sm leading-relaxed">Choose a customer from the list to read and reply to their messages.</p></div>}
   </div>
  </div>
 }
 function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,back,draft,requestId,editDraft}:{conversation:Conversation;businessId:string;tick:number;role:'owner'|'admin'|'agent';userId:string;priorityReady:boolean;draft:string;requestId:string|undefined;editDraft:(text:string,reset?:boolean)=>void;refresh:()=>void;back:()=>void}){
  const [messages,setMessages]=useState<Message[]>([]),[queued,setQueued]=useState<Queued[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[newMessages,setNewMessages]=useState(false);
  const composerRef=useRef<HTMLTextAreaElement|null>(null);
- const endRef=useRef<HTMLDivElement|null>(null),nearBottom=useRef(true),firstLoad=useRef(true),locked=useRef(false);
+ const messageScrollRef=useRef<HTMLDivElement|null>(null);
+ const olderAnchor=useRef<{height:number;top:number}|null>(null);
+ const threadHeading=useRef<HTMLHeadingElement|null>(null);
+ const [notice,setNotice]=useState('');
+ const [sending,setSending]=useState(false);
+ useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
+ useEffect(()=>{threadHeading.current?.focus({preventScroll:true});},[]);
+ const nearBottom=useRef(true),firstLoad=useRef(true),locked=useRef(false);
  const [deletingId,setDeletingId]=useState<string|null>(null);
  const [loadingOlder,setLoadingOlder]=useState(false),[hasOlder,setHasOlder]=useState(true);
  const olderLock=useRef(false);
+ useLayoutEffect(()=>{const el=messageScrollRef.current,anchor=olderAnchor.current;if(el&&anchor){el.scrollTop=anchor.top+el.scrollHeight-anchor.height;olderAnchor.current=null;}},[messages,hasOlder]);
  function mergeMessages(previous:Message[],incoming:Message[]){return [...new Map([...previous,...incoming].map(m=>[m.id,m])).values()].sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));}
  async function loadOlder(){
   const db=getSupabase(),oldest=messages[0];if(!db||!oldest||olderLock.current)return;olderLock.current=true;setLoadingOlder(true);setError('');
-  try{const {data,error}=await db.from('support_messages').select('id,direction,text,kind,created_at,event_id,deleted_at,telegram_delivery').eq('business_id',businessId).eq('conversation_id',conversation.id).or(`created_at.lt.${oldest.created_at},and(created_at.eq.${oldest.created_at},id.lt.${oldest.id})`).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100);if(error)throw error;setMessages(previous=>mergeMessages(previous,data??[]));setHasOlder((data?.length??0)===100);}
+  try{const {data,error}=await db.from('support_messages').select('id,direction,text,kind,created_at,event_id,deleted_at,telegram_delivery').eq('business_id',businessId).eq('conversation_id',conversation.id).or(`created_at.lt.${oldest.created_at},and(created_at.eq.${oldest.created_at},id.lt.${oldest.id})`).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100);if(error)throw error;const el=messageScrollRef.current;if(el)olderAnchor.current={height:el.scrollHeight,top:el.scrollTop};setMessages(previous=>mergeMessages(previous,data??[]));setHasOlder((data?.length??0)===100);}
   catch{setError('Could not load older messages. Please try again.');}finally{olderLock.current=false;setLoadingOlder(false);}
  }
  const selectedReply=messages.find(message=>message.id===deletingId);
@@ -182,29 +226,30 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
    setMessages(old=>old.filter(m=>m.id!==id));setDeletingId(null);refresh();
   }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
  }
- function scrollToLatest(){endRef.current?.parentElement?.scrollTo({top:endRef.current.parentElement.scrollHeight,behavior:'smooth'});nearBottom.current=true;setNewMessages(false);}
+ function scrollToLatest(smooth=true){const el=messageScrollRef.current;if(el)el.scrollTo({top:el.scrollHeight,behavior:smooth&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'auto'});nearBottom.current=true;setNewMessages(false);}
+ async function copyReply(text:string){setError('');setNotice('');try{await navigator.clipboard.writeText(text);setNotice('Reply copied.');}catch{setError('Could not copy. Select the reply text to copy it.');}}
 
  useEffect(()=>{let live=true;const db=getSupabase();if(db)Promise.all([
   db.from('support_messages').select('id,direction,text,kind,created_at,event_id,deleted_at,telegram_delivery').eq('business_id',businessId).eq('conversation_id',conversation.id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100),
   db.from('support_outbox').select('id,text,status').eq('business_id',businessId).eq('conversation_id',conversation.id).neq('status','sent').order('created_at',{ascending:false}).limit(30)
  ]).then(([m,q])=>{if(!live)return;setLoading(false);if(m.error||q.error)setLoadError(m.error?.message??q.error?.message??'Load failed');else{setLoadError('');if(firstLoad.current)setHasOlder((m.data?.length??0)===100);setMessages(previous=>mergeMessages(previous,m.data??[]));setQueued(q.data??[])}});return()=>{live=false}},[businessId,conversation.id,tick]);
  const latestMessage=messages.at(-1)?.id,latestQueued=queued[0]?.id;
- useEffect(()=>{if(loading)return;if(firstLoad.current||nearBottom.current){scrollToLatest();firstLoad.current=false;}else setNewMessages(true);},[latestMessage,latestQueued,loading]);
+ useEffect(()=>{if(loading)return;if(firstLoad.current||nearBottom.current){scrollToLatest(!firstLoad.current);firstLoad.current=false;}else setNewMessages(true);},[latestMessage,latestQueued,loading]);
  const assignedElsewhere=!!conversation.assigned_to&&conversation.assigned_to!==userId;
  const canReply=!!userId&&!assignedElsewhere;
  useEffect(()=>{const el=composerRef.current;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,128)+'px';}},[draft,canReply]);
  const visibleMessages=messages.filter(m=>!m.deleted_at);
  const handleLabel=priorityReady?(assignedElsewhere?(role==='agent'?'Assigned to teammate':'Take over chat'):conversation.ai_paused&&conversation.assigned_to===userId?'Resume AI':'Take chat'):(conversation.ai_paused?'Resume AI':'Pause AI');
  const isResuming=handleLabel==='Resume AI';
- async function send(e:React.FormEvent){e.preventDefault();const db=getSupabase();if(!db||locked.current||!canReply||!draft.trim()||!requestId)return;locked.current=true;setBusy(true);setError('');try{const {error}=await db.rpc('queue_support_reply',{p_conversation_id:conversation.id,p_text:draft.trim(),p_request_id:requestId});if(error)throw error;editDraft('',true);nearBottom.current=true;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false)}}
+ async function send(e:React.FormEvent){e.preventDefault();const db=getSupabase();if(!db||locked.current||!canReply||!draft.trim()||!requestId)return;locked.current=true;setBusy(true);setSending(true);setNotice('');setError('');try{const {error}=await db.rpc('queue_support_reply',{p_conversation_id:conversation.id,p_text:draft.trim(),p_request_id:requestId});if(error)throw error;editDraft('',true);setNotice('Reply queued for delivery.');nearBottom.current=true;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false);setSending(false)}}
  async function pause(){const db=getSupabase();if(!db||locked.current||!userId||(assignedElsewhere&&role==='agent'))return;locked.current=true;setBusy(true);setError('');try{const {error}=await db.rpc('set_support_pause',{p_conversation_id:conversation.id,p_paused:priorityReady?(assignedElsewhere||!conversation.assigned_to?true:!conversation.ai_paused):!conversation.ai_paused});if(error)throw error;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false)}}
  return <section className="inbox-thread" aria-label="Conversation">
   <header className="inbox-thread-header">
-   <div className="inbox-thread-person"><button type="button" aria-label="Back to conversations" onClick={back} className="inbox-icon-button inbox-back"><ChevronLeft size={22}/></button><span className="inbox-avatar">{initials(conversation.display_name)}<span className={`inbox-channel-mark channel-${channelClass(conversation.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span><div className="min-w-0"><h3 className="truncate text-base font-bold text-ink">{conversation.display_name||'Unnamed customer'}</h3><div className="inbox-thread-subline"><span>{channelName(conversation.channel)}</span><span className={`inbox-mode-badge ${conversation.ai_paused?'is-human':''}`}>{conversation.ai_paused?<UserRound size={12}/>:<Bot size={12}/>} {conversation.ai_paused?'Human mode':'AI not paused'}</span></div></div></div>
+   <div className="inbox-thread-person"><button type="button" aria-label="Back to conversations" onClick={back} className="inbox-icon-button inbox-back"><ChevronLeft size={22}/></button><span className="inbox-avatar">{initials(conversation.display_name)}<span className={`inbox-channel-mark channel-${channelClass(conversation.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span><div className="min-w-0"><h3 ref={threadHeading} tabIndex={-1} className="truncate text-base font-bold text-ink focus:outline-none">{conversation.display_name||'Unnamed customer'}</h3><div className="inbox-thread-subline"><span>{channelName(conversation.channel)}</span><span className={`inbox-mode-badge ${conversation.ai_paused?'is-human':''}`}>{conversation.ai_paused?<UserRound size={12}/>:<Bot size={12}/>} {conversation.ai_paused?'AI paused':'AI not paused'}</span></div></div></div>
    <button type="button" disabled={busy||!userId||(assignedElsewhere&&role==='agent')} onClick={pause} className={`inbox-handoff ${isResuming?'is-resume':''}`}>{isResuming?<Play size={15}/>:<Pause size={15}/>} {handleLabel}</button>
   </header>
   {conversation.assigned_to&&<p className="inbox-assignment">{conversation.assigned_to===userId?'You are handling this chat.':'A teammate is handling this chat.'} {assignedElsewhere&&role==='agent'?'Ask an Owner or Admin to transfer it.':''}</p>}
-  <div onScroll={e=>{const el=e.currentTarget;nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(nearBottom.current)setNewMessages(false)}} className="inbox-message-scroll">
+  <div ref={messageScrollRef} onScroll={e=>{const el=e.currentTarget;nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(nearBottom.current)setNewMessages(false)}} className="inbox-message-scroll">
    {loading&&<p role="status" className="py-12 text-center text-sm text-subtle">Loading messages…</p>}
    {!loading&&!loadError&&!messages.some(m=>!m.deleted_at)&&!queued.length&&<p className="py-12 text-center text-sm text-subtle">No messages in this conversation yet.</p>}
    {hasOlder&&messages.length>0&&<button type="button" disabled={loadingOlder} onClick={()=>void loadOlder()} className="mx-auto block min-h-11 rounded-xl border border-line px-4 text-sm text-brand">{loadingOlder?'Loading older messages…':'Load older messages'}</button>}
@@ -213,6 +258,7 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
       <summary aria-label="Reply options" className="inbox-icon-button list-none [&::-webkit-details-marker]:hidden">
        <MoreHorizontal size={20} aria-hidden="true"/>
       </summary>
+      <button type="button" onClick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');void copyReply(m.text);}} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-panel px-3 text-sm font-semibold text-ink"><Copy size={15} aria-hidden="true"/> Copy reply</button>
       <button type="button" disabled={busy} onClick={event=>{
        event.currentTarget.closest('details')?.removeAttribute('open');
        setDeletingId(m.id);
@@ -222,16 +268,16 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
      </details>
     )}</div></div></div></div>)}
    {queued.map(q=><div key={q.id} className="inbox-message-row is-outbound"><div className="inbox-message-bubble is-queued"><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{q.text}</p><p className="mt-2 text-xs text-amber-600">{q.status==='claimed'?'Sending…':q.status==='needs_review'?'Delivery unconfirmed — needs review':q.status==='queued'?'Waiting to send':'Status unavailable'}</p>{q.status==='needs_review'&&<p className="mt-1 text-xs text-subtle">The provider did not confirm delivery. Check the conversation in {channelName(conversation.channel)} before sending again to avoid a duplicate.</p>}</div></div>)}
-   <div ref={endRef}/>
   </div>
   {deletingId&&<div role="dialog" aria-modal="true" aria-label="Confirm delete message" className="mx-4 my-2 rounded-xl border border-rose-500/40 bg-panel p-4 text-sm"><p className="font-semibold text-ink">Delete this sent reply?</p><p className="mt-1 text-subtle">This hides the reply in BartaCare. A delivered copy may still be visible to the customer.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={()=>setDeletingId(null)} className="min-h-11 rounded-lg border border-line px-4">Cancel</button><button type="button" disabled={busy} onClick={()=>void deleteMessage(deletingId)} className="min-h-11 rounded-lg bg-rose-600 px-4 font-semibold text-white">{busy?'Deleting…':'Delete from inbox'}</button>{canDeleteOnTelegram&&<button type="button" disabled={busy} onClick={()=>void deleteMessage(deletingId,true)} className="min-h-11 rounded-lg border border-rose-500 px-4">Delete from Telegram and inbox</button>}</div></div>}
-  {newMessages&&<button type="button" onClick={scrollToLatest} className="mx-auto my-2 min-h-10 rounded-full border border-brand px-4 text-sm text-brand">View latest messages ↓</button>}
+  {newMessages&&<button type="button" onClick={()=>scrollToLatest()} className="mx-auto my-2 min-h-10 rounded-full border border-brand px-4 text-sm text-brand">View latest messages ↓</button>}
   {loadError&&<p role="alert" className="mx-4 mt-2 text-sm text-rose-500">Could not refresh messages. <button type="button" onClick={refresh} className="underline">Try again</button></p>}
   {error&&<p role="alert" className="mx-4 mt-2 text-sm text-rose-500">{error}</p>}
   <div className="inbox-composer">
+   <p role="status" aria-live="polite" className={notice?'mb-1.5 px-1 text-xs font-medium text-emerald-600 dark:text-emerald-400':'sr-only'}>{notice}</p>
    {!canReply?<p className="inbox-composer-note">{assignedElsewhere?'A teammate is handling this chat. '+(role==='agent'?'Ask an admin to transfer it.':'Take over chat to reply.'):'Verifying your access…'}</p>:(!conversation.ai_paused||!conversation.assigned_to)&&<p className="inbox-composer-note"><Bot size={14} className="shrink-0"/>{conversation.ai_paused?'Sending a reply assigns this chat to you.':'Sending a manual reply takes the chat and pauses AI.'}</p>}
-   <form onSubmit={send} className="inbox-composer-form"><textarea ref={composerRef} aria-label="Reply" required maxLength={conversation.channel==='messenger'?2000:4096} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?'Write a reply…':'Reply unavailable'} className="inbox-composer-input"/><button type="submit" aria-label={busy?'Queueing reply':'Send reply'} disabled={busy||!canReply||!draft.trim()} className="inbox-send-button"><Send size={19}/><span className="sr-only">{busy?'Queueing…':'Send'}</span></button></form>
-   <div className="inbox-composer-footer"><span>{draft?'Draft kept in this Inbox session':'Ctrl/⌘ + Enter to send'}</span>{draft.length>0&&<span>{draft.length}/{conversation.channel==='messenger'?2000:4096}</span>}</div>
+   <form onSubmit={send} className="inbox-composer-form"><textarea ref={composerRef} aria-label="Reply" required maxLength={conversation.channel==='messenger'?2000:4096} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?'Write a reply…':'Reply unavailable'} className="inbox-composer-input"/><button type="submit" aria-label={sending?'Queueing reply':'Send reply'} disabled={busy||!canReply||!draft.trim()} className="inbox-send-button !flex !w-auto min-w-11 gap-1.5 px-3 font-semibold"><Send size={17}/><span className="hidden text-xs min-[360px]:inline">{sending?'Queueing…':'Send'}</span></button></form>
+   <div className="inbox-composer-footer"><span>{draft.trim()?'Draft kept for this Inbox session':<span className="hidden md:inline">Ctrl/⌘ + Enter to send</span>}</span>{draft.length>0&&<span>{draft.length}/{conversation.channel==='messenger'?2000:4096}</span>}</div>
   </div>
  </section>
 }
