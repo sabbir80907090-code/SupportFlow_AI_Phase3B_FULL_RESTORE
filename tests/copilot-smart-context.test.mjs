@@ -111,3 +111,14 @@ test('explicit date reports stay on the original date-preserving path and are ne
  assert.equal(recognizeSmartRead('sales report 2026-12-01 to 2026-12-02',now),null);
  assert.equal(recognizeSmartRead('today sales report 2026-12-01 to 2026-12-02',now),null);
 });
+
+test('today order arrivals in conversational Bangla preserve the exact day and handle the reported speech typo',()=>{
+ for(const cmd of ['আজকে কয়টি অর্ডার এসেছে','আজকে কয়টি ওয়ার্ড এসেছে','আজ কতগুলো অর্ডার এসেছে?','গতকাল কতটা অর্ডার এসেছিল','how many orders came in today?']){
+  const found=recognizeSmartRead(cmd,now);
+  assert.equal(found?.task,'order-count',cmd);
+  assert.equal(found?.status,'all',cmd);
+  assert.equal(found?.from,cmd.startsWith('গতকাল')?'2026-12-30':'2026-12-31',cmd);
+  assert.equal(found?.to,found?.from,cmd);
+ }
+ for(const cmd of ['আজকে কয়টি ওয়ার্ড এসেছে অন্য দোকানে','আজকে কয়টি ওয়ার্ড এসেছে সব মুছে দাও','আজকে কয়টি জুতার অর্ডার এসেছে','today how many orders came in from another shop'])assert.equal(recognizeSmartRead(cmd,now),null,cmd);
+});
