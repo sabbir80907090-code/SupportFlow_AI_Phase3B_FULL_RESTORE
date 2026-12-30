@@ -3,7 +3,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {BookOpen,CheckCircle2,ChevronDown,FileText,Pencil,Plus,RefreshCw,Search,Trash2,Upload,X} from 'lucide-react';
 import {getSupabase} from '@/lib/supabase';
-import {ResponsiveFormDialog} from '@/components/responsive-form-dialog';
 
 type Article={id:string;title:string;content:string;updated_at:string;category:string;source_filename:string|null};
 const categories=['General','FAQ','Policies','Business Information','Shipping','Products','Other'];
@@ -18,10 +17,10 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
  const [title,setTitle]=useState(''),[content,setContent]=useState(''),[edit,setEdit]=useState<string|null>(null);
  const [category,setCategory]=useState('General'),[filter,setFilter]=useState('All'),[search,setSearch]=useState('');
  const [sourceFile,setSourceFile]=useState<string|null>(null),[busy,setBusy]=useState(false),[importing,setImporting]=useState(false);
- const [editorOpen,setEditorOpen]=useState(false),[formError,setFormError]=useState(''),[importNote,setImportNote]=useState('');
+ const [formError,setFormError]=useState(''),[importNote,setImportNote]=useState('');
  const [message,setMessage]=useState(''),[actionError,setActionError]=useState('');
  const [expanded,setExpanded]=useState<string[]>([]);
- const lock=useRef(false), fileInput=useRef<HTMLInputElement>(null);
+ const lock=useRef(false), fileInput=useRef<HTMLInputElement>(null), formRef=useRef<HTMLFormElement>(null), titleInput=useRef<HTMLInputElement>(null);
  const canEdit=role==='owner'||role==='admin';
  useEffect(()=>{
   let live=true;
@@ -37,21 +36,29 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
   return()=>{live=false};
  },[businessId,refresh]);
 
- function openEditor(article?:Article){
-  if(!canEdit||busy||importing)return;
-  setEdit(article?.id??null);setTitle(article?.title??'');setContent(article?.content??'');
-  setCategory(article?.category??(filter==='All'?'General':filter));setSourceFile(article?.source_filename??null);
-  setFormError('');setImportNote('');setMessage('');setActionError('');setEditorOpen(true);
+ function focusForm(){
+  formRef.current?.scrollIntoView({block:'start'});
+  titleInput.current?.focus({preventScroll:true});
  }
- function closeEditor(){
-  if(lock.current||importing)return;
-  setEditorOpen(false);setEdit(null);setTitle('');setContent('');setCategory('General');
+ function editArticle(article:Article){
+  if(!canEdit||busy||importing)return;
+  setEdit(article.id);setTitle(article.title);setContent(article.content);
+  setCategory(article.category);setSourceFile(article.source_filename);
+  setFormError('');setImportNote('');setMessage('');setActionError('');
+  focusForm();
+ }
+ function resetForm(){
+  setEdit(null);setTitle('');setContent('');setCategory('General');
   setSourceFile(null);setFormError('');setImportNote('');
+ }
+ function cancelEdit(){
+  if(lock.current||importing)return;
+  resetForm();focusForm();
  }
  async function save(e:React.FormEvent){
   e.preventDefault();
   const sb=getSupabase();
-  if(!sb||!canEdit||busy||lock.current||importing)return;
+  if(!sb||!canEdit||busy||lock.current||importing||loading)return;
   if(!title.trim()||!content.trim()){setFormError('Enter a title and some content before saving.');return;}
   lock.current=true;setBusy(true);setFormError('');
   try{
@@ -61,7 +68,7 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
    if(!data)throw new Error('The article could not be saved. Try again.');
    setArticles(a=>[data,...a.filter(x=>x.id!==data.id)]);
    setMessage(edit?'Article updated.':'Article added to your knowledge base.');
-   setSearch('');setFilter('All');setEditorOpen(false);
+   setSearch('');setFilter('All');resetForm();
   }catch(e){setFormError(e instanceof Error?e.message:typeof e==='object'&&e&&'message' in e?String(e.message):'Unable to save the article. Please try again.');}
   finally{lock.current=false;setBusy(false);}
  }
@@ -72,7 +79,7 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
   try{
    const {error}=await sb.from('knowledge_articles').delete().eq('business_id',businessId).eq('id',id);
    if(error)throw error;
-   setArticles(a=>a.filter(x=>x.id!==id));setExpanded(a=>a.filter(x=>x!==id));setMessage('Article deleted.');
+   setArticles(a=>a.filter(x=>x.id!==id));setExpanded(a=>a.filter(x=>x!==id));if(edit===id)resetForm();setMessage('Article deleted.');
   }catch{setActionError('Could not delete the article. Please try again.');}
   finally{lock.current=false;setBusy(false);}
  }
@@ -102,8 +109,33 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><BookOpen size={22} aria-hidden="true"/></span>
      <div className="min-w-0"><h2 className="text-lg font-bold text-ink sm:text-xl">Knowledge base</h2><p className="mt-1 text-sm leading-relaxed text-subtle">Teach AI about your business, products, delivery and policies.</p></div>
     </div>
-    {canEdit&&<button type="button" onClick={()=>openEditor()} disabled={busy||loading} className={primary}><Plus size={18} aria-hidden="true"/>New article</button>}
    </div>
+   {canEdit&&<form id="knowledge-article-form" ref={formRef} onSubmit={save} aria-labelledby="knowledge-form-heading" aria-busy={busy||importing} className="mt-5 scroll-mt-24 space-y-4 border-t border-line pt-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+     <div><h3 id="knowledge-form-heading" className="font-bold text-ink">{edit?'Edit knowledge':'Add new knowledge'}</h3><p className="mt-1 text-xs leading-5 text-subtle">Write the information AI should use in customer replies.</p></div>
+     {!edit&&<div className="flex min-w-0 flex-col items-start gap-1 sm:items-end">
+      <input ref={fileInput} type="file" accept=".txt,text/plain" className="hidden" onChange={e=>{const f=e.target.files?.[0];if(f)void importText(f);e.target.value=''}}/>
+      <button type="button" className={outline} disabled={busy||importing||loading} onClick={()=>fileInput.current?.click()}><Upload size={16} aria-hidden="true"/>{importing?'Reading…':'Import TXT'}</button><span className="text-xs text-subtle">Optional · up to 1 MB</span>
+     </div>}
+    </div>
+    {formError&&<p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-500">{formError}</p>}
+    {importNote&&<p role="status" className="rounded-xl bg-brand/10 p-3 text-sm text-ink">{importNote}</p>}
+    <fieldset disabled={busy||importing||loading} className="min-w-0 space-y-4">
+     <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <label className="block min-w-0 space-y-1.5 text-sm font-semibold text-ink">Article title<input ref={titleInput} className={field} required maxLength={160} placeholder="e.g. Delivery charges" value={title} onChange={e=>setTitle(e.target.value)}/></label>
+      <label className="block min-w-0 space-y-1.5 text-sm font-semibold text-ink">Category<select className={field} value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
+     </div>
+     <label className="block space-y-1.5 text-sm font-semibold text-ink">What should AI know?<textarea className={field+' min-h-[9rem] resize-y'} rows={5} required maxLength={12000} value={content} onChange={e=>setContent(e.target.value)} placeholder="e.g. Delivery inside Dhaka costs 80 taka. Outside Dhaka costs 120 taka."/><span className="block text-right text-xs font-normal text-subtle">{content.length.toLocaleString()} / 12,000 characters</span></label>
+    </fieldset>
+    {sourceFile&&<p className="break-all text-xs text-subtle">Source document: {sourceFile}</p>}
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+     <p className="max-w-sm text-xs leading-5 text-subtle">Use clear business facts. Never include passwords, API keys or private customer data.</p>
+     <div className="flex flex-wrap gap-2 sm:shrink-0">
+      {edit&&<button type="button" disabled={busy||importing} className={outline+' flex-1 sm:flex-none'} onClick={cancelEdit}>Cancel edit</button>}
+      <button type="submit" disabled={busy||importing||loading||!title.trim()||!content.trim()} className={primary+' flex-1 sm:flex-none'}>{!edit&&<Plus size={18} aria-hidden="true"/>}{busy?'Saving…':edit?'Save changes':'Add article'}</button>
+     </div>
+    </div>
+   </form>}
    {!canEdit&&<p className="mt-3 text-xs text-subtle">You can read articles. Owners and admins can add or edit them.</p>}
   </section>
 
@@ -135,29 +167,16 @@ export function KnowledgeBase({businessId,role}:{businessId:string;role:string})
      {a.source_filename&&<p className="mt-2 break-all text-xs text-subtle">Source: {a.source_filename}</p>}
      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
       <button type="button" aria-expanded={isExpanded} onClick={()=>setExpanded(ids=>isExpanded?ids.filter(id=>id!==a.id):[...ids,a.id])} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-brand">{isExpanded?'Show less':'Read article'}<ChevronDown size={16} className={isExpanded?'rotate-180':''} aria-hidden="true"/></button>
-      {canEdit&&<div className="flex items-center gap-2"><button disabled={busy} onClick={()=>openEditor(a)} className={outline} aria-label={`Edit ${a.title}`}><Pencil size={15} aria-hidden="true"/>Edit</button><button disabled={busy} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-rose-500 hover:bg-rose-500/10 disabled:opacity-50" aria-label={`Delete ${a.title}`} onClick={()=>void remove(a.id)}><Trash2 size={17}/></button></div>}
+      {canEdit&&<div className="flex items-center gap-2"><button disabled={busy||importing||loading} onClick={()=>editArticle(a)} className={outline} aria-label={`Edit ${a.title}`}><Pencil size={15} aria-hidden="true"/>Edit</button><button disabled={busy} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-rose-500 hover:bg-rose-500/10 disabled:opacity-50" aria-label={`Delete ${a.title}`} onClick={()=>void remove(a.id)}><Trash2 size={17}/></button></div>}
      </div>
     </article>;
    })}</div>}
    {!loading&&!loadError&&visible.length===0&&<div className="grid justify-items-center gap-3 rounded-2xl border border-dashed border-line bg-panel p-8 text-center">
     <BookOpen size={30} className="text-brand" aria-hidden="true"/><p className="font-semibold text-ink">{filtered?'No matching articles':'No articles yet'}</p>
     <p className="max-w-sm text-sm text-subtle">{filtered?'Try another keyword or choose a different category.':'Add FAQs, delivery fees or product details to help AI answer customers accurately.'}</p>
-    {filtered?<button type="button" className={outline} onClick={clearFilters}>Clear filters</button>:canEdit&&<button type="button" className={primary} onClick={()=>openEditor()}><Plus size={18}/>Add first article</button>}
+    {filtered?<button type="button" className={outline} onClick={clearFilters}>Clear filters</button>:canEdit&&<button type="button" className={primary} onClick={focusForm}><Plus size={18}/>Add first article</button>}
    </div>}
   </section>
 
-  <ResponsiveFormDialog open={editorOpen} title={edit?'Edit article':'New article'} description="Add information that AI can use in customer replies." busy={busy||importing} onClose={closeEditor}
-   footer={<div className="flex gap-2"><button type="button" disabled={busy||importing} className={outline+' flex-1'} onClick={closeEditor}>Cancel</button><button type="submit" form="knowledge-article-form" disabled={busy||importing||!title.trim()||!content.trim()} className={primary+' flex-1'}>{busy?'Saving…':edit?'Save changes':'Add article'}</button></div>}>
-   <form id="knowledge-article-form" onSubmit={save} className="space-y-4">
-    {!edit&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas p-3"><div className="min-w-0"><p className="text-sm font-semibold text-ink">Already have a document?</p><p className="text-xs text-subtle">Import a .txt file, up to 1 MB.</p></div><input ref={fileInput} type="file" accept=".txt,text/plain" className="hidden" onChange={e=>{const f=e.target.files?.[0];if(f)void importText(f);e.target.value=''}}/><button type="button" className={outline} disabled={busy||importing} onClick={()=>fileInput.current?.click()}><Upload size={16}/>{importing?'Reading…':'Import TXT'}</button></div>}
-    {formError&&<p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-500">{formError}</p>}
-    {importNote&&<p role="status" className="rounded-xl bg-brand/10 p-3 text-sm text-ink">{importNote}</p>}
-    <label className="block space-y-1.5 text-sm font-semibold text-ink">Article title<input className={field} required maxLength={160} placeholder="e.g. Delivery charges" value={title} onChange={e=>setTitle(e.target.value)}/></label>
-    <label className="block space-y-1.5 text-sm font-semibold text-ink">Category<select className={field} value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
-    <label className="block space-y-1.5 text-sm font-semibold text-ink">What should AI know?<textarea className={field+' min-h-[12rem] resize-y'} rows={8} required maxLength={12000} value={content} onChange={e=>setContent(e.target.value)} placeholder="e.g. Delivery inside Dhaka costs 80 taka. Outside Dhaka costs 120 taka."/><span className="block text-right text-xs font-normal text-subtle">{content.length.toLocaleString()} / 12,000 characters</span></label>
-    {sourceFile&&<p className="break-all text-xs text-subtle">Source document: {sourceFile}</p>}
-    <p className="rounded-xl bg-canvas p-3 text-xs leading-5 text-subtle">Use clear business facts. AI uses a limited amount of saved knowledge per reply. Never include passwords, API keys or private customer data.</p>
-   </form>
-  </ResponsiveFormDialog>
  </div>;
 }
