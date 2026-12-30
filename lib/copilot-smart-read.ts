@@ -71,7 +71,12 @@ export function recognizeSmartRead(raw:string,now=Date.now()):BusinessInput|null
    const period=recognizeRelativePeriod(phrase,now);
    if(!period)continue;
    const remainder=(edge==='prefix'?words.slice(count):words.slice(0,-count)).join(' ');
-   const order=recognizeOrderCount(remainder);
+   // "ওয়ার্ড এসেছে" is a common speech transcription of "অর্ডার এসেছে".
+   // Accept this spelling only in a complete, dated order-arrival count,
+   // never as a general synonym or in a command containing other qualifiers.
+   const arrival=/^(?:কয়টি|কয়টি|কয়টা|কয়টা|কত|কতটি|কতটা|কতগুলো) (?:ওয়ার্ড|ওয়ার্ড) এসেছে$/u.test(remainder)
+    ?remainder.replace(/ওয়ার্ড|ওয়ার্ড/u,'অর্ডার'):remainder;
+   const order=recognizeOrderCount(arrival.replace(/ (?:এসেছে|এসেছিল|came in|arrived|were received)$/u,''));
    if(order)return {task:'order-count',status:order.status,language:lang,...period};
    if(reportQuestion(remainder))return {task:'report',language:lang,...period};
   }

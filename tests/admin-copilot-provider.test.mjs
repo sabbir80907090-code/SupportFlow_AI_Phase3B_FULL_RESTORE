@@ -40,3 +40,22 @@ test('all three configured AI providers can select a validated read tool without
   assert.ok(Object.values(calls[0].opts.headers).some(v=>String(v).includes('mock-secret')));
  }
 });
+
+test('selected model failures identify rate limits, access, timeout and invalid output without leaking error bodies',async()=>{
+ const selection={keyId:'test-only',provider:'gemini',model:'mock-model'};
+ const q={select(){return q},eq(){return q},order(){return q},async limit(){return {data:[{id:selection.keyId,provider:'gemini',model:'mock-model',key_ciphertext:'mock-cipher'}]}}};
+ const db={from(){return q}};
+ const cases=[
+  [async()=>({ok:false,status:429,json:async()=>({error:{message:'private-secret'}})}),/quota|rate limit/i],
+  [async()=>({ok:false,status:403}),/access|permission/i],
+  [async()=>({ok:false,status:404}),/unavailable|not available/i],
+  [async()=>{throw new DOMException('private-secret','TimeoutError')},/timed out/i],
+  [async()=>({ok:true,json:async()=>({candidates:[{content:{parts:[]},finishReason:'MAX_TOKENS'}]})}),/incomplete|output limit/i],
+  [async()=>({ok:true,json:async()=>({candidates:[{content:{parts:[{text:'private-secret'}]}}]})}),/invalid|interpret safely/i]
+ ];
+ for(const [fakeFetch,pattern] of cases){
+  const mod={};
+  new Function('exports','require','fetch',compiled('../lib/admin-copilot-provider.ts'))(mod,id=>id==='@/lib/admin-copilot'?helpers:id==='@/lib/support-channel-credentials'?{decryptChannelCredential:()=> 'mock-secret'}:require(id),fakeFetch);
+  await assert.rejects(mod.interpretCommand(db,'selected-workspace','Explain this request',false,[],selection),e=>{assert.match(e.message,pattern);assert.doesNotMatch(e.message,/private-secret|mock-secret/);return true});
+ }
+});

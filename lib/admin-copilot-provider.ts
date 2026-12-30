@@ -27,21 +27,33 @@ export async function interpretCommand(database:SupabaseClient,businessId:string
  const {data,error}=await query.limit(selection?1:3);
  if(selection&&(error||data?.length!==1||data[0].id!==selection.keyId||data[0].provider!==selection.provider))throw Error('Selected model API key is unavailable. Reopen the model picker.');
  if(error||!data?.length)throw Error('Configure an enabled AI model in AI setup first.');
+ let failure='could not complete the request. Choose another model or check its API key and access.';
  for(const key of data){
   const model=selection?.model??key.model;
   try{
    const secret=decryptChannelCredential(key.key_ciphertext,key.id);
-   const common={method:'POST',cache:'no-store' as const,signal:AbortSignal.timeout(10000),redirect:'error' as const};
+   const common={method:'POST',cache:'no-store' as const,signal:AbortSignal.timeout(selection?30000:10000),redirect:'error' as const};
    let response:Response;
    if(key.provider==='gemini')response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{...common,headers:{'content-type':'application/json','x-goog-api-key':secret},body:JSON.stringify({systemInstruction:{parts:[{text:guidance}]},contents:[{role:'user',parts:[{text:command}]}],generationConfig:{responseMimeType:'application/json',temperature:0.1,maxOutputTokens:1024}})});
    else if(key.provider==='openai')response=await fetch('https://api.openai.com/v1/chat/completions',{...common,headers:{'content-type':'application/json',authorization:'Bearer '+secret},body:JSON.stringify({model,messages:[{role:'system',content:guidance},{role:'user',content:command}],max_completion_tokens:1024,response_format:{type:'json_object'}})});
    else if(key.provider==='anthropic')response=await fetch('https://api.anthropic.com/v1/messages',{...common,headers:{'content-type':'application/json','x-api-key':secret,'anthropic-version':'2023-06-01'},body:JSON.stringify({model,system:guidance,max_tokens:1024,messages:[{role:'user',content:command}]})});
    else continue;
-   if(!response.ok)continue;
+   if(!response.ok){
+    const status=response.status;
+    failure=status===429?'hit its provider quota or rate limit. Try another available model or check provider usage.':status===401||status===403?'was denied access by the provider. Check API key permissions and billing.':status===404?'is unavailable to this API key. Reopen the model picker or choose another model.':status===400?'rejected the request. Choose another compatible model.':status===402?'requires provider billing or credits. Check your API account.':status>=500?'provider is temporarily unavailable. Try again shortly.':'could not complete the request. Choose another model or check its API key and access.';
+    continue;
+   }
    const result=await response.json();
+   if(result.candidates?.[0]?.finishReason==='MAX_TOKENS'||result.choices?.[0]?.finish_reason==='length'||result.stop_reason==='max_tokens'){
+    failure='returned incomplete output due to its output limit. Try another model.';continue;
+   }
    const raw=key.provider==='gemini'?result.candidates?.[0]?.content?.parts?.map((p:{text?:string})=>p.text??'').join(''):key.provider==='openai'?result.choices?.[0]?.message?.content:result.content?.filter((p:{type:string})=>p.type==='text').map((p:{text:string})=>p.text).join('');
+   failure='returned an invalid response. Rephrase the question or try another model.';
    if(typeof raw==='string')return parseIntent(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''),command);
-  }catch{/* Fail closed without logging command or credentials. */}
+  }catch(e){
+   // Do not return or log raw provider errors: they may contain private data.
+   if(e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError'))failure='timed out. Try again or choose a faster model.';
+  }
  }
- throw Error(selection?'Selected model could not complete the request. Choose another model or check its API key and access.':'AI could not interpret the command safely. Try one clear instruction with a customer or order number.');
+ throw Error(selection?'Selected model '+failure:'AI could not interpret the command safely. Try one clear instruction with a customer or order number.');
 }
