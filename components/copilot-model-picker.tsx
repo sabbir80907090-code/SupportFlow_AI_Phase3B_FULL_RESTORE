@@ -1,6 +1,6 @@
 'use client';
 import {useRef,useState} from 'react';
-import {Check,ChevronDown,LoaderCircle,KeyRound,X} from 'lucide-react';
+import {Check,ChevronDown,LoaderCircle,KeyRound,Sparkles,X} from 'lucide-react';
 import {modelDisplay} from '@/lib/copilot-model-display';
 
 export type CopilotChoice={keyId:string;provider:'openai'|'anthropic'|'gemini';model:string;token:string;recommended:boolean};
@@ -41,7 +41,8 @@ export function CopilotModelPicker({language,value,disabled,onChange,request}:Pr
  const currentKey=keys.find(k=>k.id===keyId);
  return <>
   <button type="button" ref={trigger} disabled={disabled} onClick={()=>void open()} aria-haspopup="dialog" aria-label={tr('Choose Copilot model','Copilot মডেল বেছে নিন')} title={value?providerName[value.provider]+' · '+value.model:tr('Automatic model selection','স্বয়ংক্রিয় মডেল নির্বাচন')} className="copilot-model-trigger">
-   <span className="truncate">{value?modelDisplay(value.provider,value.model,language).name:tr('Auto · Select model','Auto · মডেল বাছাই')}</span><ChevronDown size={15} className="shrink-0"/>
+   <Sparkles size={16} className="shrink-0"/>
+   <span className="min-w-0 truncate">{value?modelDisplay(value.provider,value.model,language).name:tr('Auto · Model','Auto · মডেল')}</span><ChevronDown size={15} className="shrink-0"/>
   </button>
   <dialog ref={dialog} aria-labelledby="copilot-model-title" onCancel={e=>{e.preventDefault();close();}} onClose={()=>{if(!dialog.current?.open){seq.current++;setBusy(false);}}} className="copilot-model-dialog">
    <div className="copilot-model-dialog-head">

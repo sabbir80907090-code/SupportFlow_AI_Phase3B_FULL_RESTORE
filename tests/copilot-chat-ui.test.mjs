@@ -25,3 +25,12 @@ test('chat layout retains keyboard and explicit confirmation paths, compact hist
  assert.match(ui,/ask\(\{action:'approve',tokens\}\)/);
  assert.match(ui,/ask\(\{action:'business-approve',token:approval.token\}\)/);
 });
+test('model and API key picker lives beside Tools in the message composer, not in the header',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const header=ui.slice(ui.indexOf('<header className="copilot-chat-header">'),ui.indexOf('</header>',ui.indexOf('<header className="copilot-chat-header">')));
+ const toolbar=ui.slice(ui.indexOf('className="copilot-composer-toolbar"'),ui.indexOf('className="copilot-send-button"'));
+ assert.doesNotMatch(header,/<CopilotModelPicker/);
+ assert.match(toolbar,/className="copilot-tools-button"[\s\S]*?<CopilotModelPicker/);
+ assert.equal((ui.match(/<CopilotModelPicker\b/g)||[]).length,1);
+ assert.match(toolbar,/value=\{modelChoice\}.*onChange=\{setModelChoice\}/);
+});
