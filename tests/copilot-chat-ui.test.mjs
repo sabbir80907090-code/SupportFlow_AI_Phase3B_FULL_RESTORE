@@ -34,3 +34,19 @@ test('model and API key picker lives beside Tools in the message composer, not i
  assert.equal((ui.match(/<CopilotModelPicker\b/g)||[]).length,1);
  assert.match(toolbar,/value=\{modelChoice\}.*onChange=\{setModelChoice\}/);
 });
+test('history is a closed-by-default native side drawer, never an inline top or always-visible desktop rail',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ const drawer=ui.indexOf('<dialog id="copilot-history"');
+ const layout=ui.indexOf('<div className="copilot-chat-layout">');
+ assert.ok(drawer>=0&&drawer<layout);
+ assert.match(ui,/\[historyOpen,setHistoryOpen\]=useState\(false\)/);
+ assert.match(ui,/historyOpen&&!drawer\.open\)drawer\.showModal\(\)/);
+ assert.match(ui,/aria-haspopup="dialog"[^>]*aria-expanded=\{historyOpen\}[^>]*aria-controls="copilot-history"/);
+ assert.match(ui,/onCancel=\{e=>\{e\.preventDefault\(\);setHistoryOpen\(false\);\}\}/);
+ assert.match(ui,/if\(!older\)\{clearConversation\(\);setHistoryOpen\(false\);\}/);
+ assert.match(css,/\.copilot-history-dialog\s*\{[^}]*position:fixed;[^}]*inset:0 auto 0 0;/);
+ assert.match(css,/\.copilot-history-dialog::backdrop/);
+ assert.doesNotMatch(css,/\.copilot-history-rail\.is-open/);
+ assert.doesNotMatch(css,/\.copilot-mobile-history[^{}]*\{display:none/);
+});
