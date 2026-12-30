@@ -30,3 +30,13 @@ test('order list exposes checkout source, external ID and independent payment st
  assert.match(page,/p_decision:decision/);
  assert.match(page,/only BartaCare/);
 });
+test('website integration exposes only a collapsed checkout webhook setup; orders remain in Orders',()=>{
+ const component=readIf('../components/website-integration.tsx');
+ const setup=readIf('../components/website-order-integration.tsx');
+ assert.match(component,/<details(?![^>]*\bopen\b)[^>]*>[\s\S]*?<summary[\s\S]*?Order webhook setup[\s\S]*?<\/summary>[\s\S]*?<WebsiteOrderIntegration[\s\S]*?<\/details>/);
+ assert.doesNotMatch(component,/2\. Receive checkout orders/);
+ assert.match(component,/Orders page/);
+ assert.doesNotMatch(setup,/>Website orders<\/h3>/);
+ assert.match(setup,/Generate webhook secret/);
+ assert.match(page,/Source: Website checkout/);
+});

@@ -1,7 +1,7 @@
 'use client';
 
 import {useState} from 'react';
-import {ArrowDownToLine,ArrowRight,BookOpen,Globe,Package,ShieldCheck,ShoppingBag} from 'lucide-react';
+import {ArrowDownToLine,ArrowRight,BookOpen,ChevronRight,Globe,Package,ShieldCheck,ShoppingBag} from 'lucide-react';
 import {WebsiteAutoSync} from '@/components/website-auto-sync';
 import {WebsiteOrderIntegration} from '@/components/website-order-integration';
 
@@ -15,6 +15,7 @@ type Props={
 const shortcut='flex min-h-12 min-w-0 items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-3 text-left text-sm font-semibold text-ink hover:border-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand';
 export function WebsiteIntegration({businessId,role,onOpenProducts,onOpenKnowledge,onOpenOrders}:Props){
  const [connectionRevision,setConnectionRevision]=useState(0);
+ const [setupOpen,setSetupOpen]=useState(false);
  if(role!=='owner'&&role!=='admin')return null;
  return <div className="min-w-0 space-y-4">
   <section className="space-y-4 rounded-2xl border border-line bg-panel p-4 sm:p-5">
@@ -30,12 +31,15 @@ export function WebsiteIntegration({businessId,role,onOpenProducts,onOpenKnowled
    </div>
   </section>
   <section aria-labelledby="website-data-sync-title" className="space-y-2">
-   <div className="flex min-w-0 items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand"><ArrowDownToLine size={19} aria-hidden="true"/></span><div><h3 id="website-data-sync-title" className="font-bold text-ink">1. Connect and sync your website</h3><p className="mt-0.5 text-sm text-subtle">Read product details and public FAQ, terms, privacy, delivery and return policies. Existing hand-written knowledge stays yours.</p></div></div>
+   <div className="flex min-w-0 items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand"><ArrowDownToLine size={19} aria-hidden="true"/></span><div><h3 id="website-data-sync-title" className="font-bold text-ink">Connect and sync your website</h3><p className="mt-0.5 text-sm text-subtle">Read product details and public FAQ, terms, privacy, delivery and return policies. Existing hand-written knowledge stays yours.</p></div></div>
    <WebsiteAutoSync key={businessId} businessId={businessId} role={role} includeKnowledge onConnectionsChanged={()=>setConnectionRevision(n=>n+1)}/>
-  </section>
-  <section aria-labelledby="website-order-setup-title" className="space-y-2">
-   <div className="flex min-w-0 items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand"><ShoppingBag size={19} aria-hidden="true"/></span><div><h3 id="website-order-setup-title" className="font-bold text-ink">2. Receive checkout orders</h3><p className="mt-0.5 text-sm text-subtle">Configure the secure webhook in your store to send new orders to BartaCare. Each order waits for your approval.</p></div></div>
-   <WebsiteOrderIntegration key={businessId+':'+connectionRevision} businessId={businessId} role={role}/>
+   <details className="group rounded-xl border border-line bg-panel" onToggle={event=>setSetupOpen(event.currentTarget.open)}>
+    <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl px-3 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden">
+     <ChevronRight size={18} className="shrink-0 text-brand group-open:rotate-90" aria-hidden="true"/>
+     <div className="min-w-0"><span className="block text-sm font-semibold text-ink">Order webhook setup</span><span className="block text-xs leading-5 text-subtle">Configure once. Checkout orders go directly to the Orders page.</span></div>
+    </summary>
+    {setupOpen&&<WebsiteOrderIntegration key={businessId+':'+connectionRevision} businessId={businessId} role={role}/>}
+   </details>
   </section>
  </div>;
 }

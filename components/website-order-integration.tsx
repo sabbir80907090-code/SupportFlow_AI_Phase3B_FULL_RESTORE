@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
-import {Check,Copy,Globe,RefreshCw,ShoppingBag} from 'lucide-react';
+import {Check,Copy,Globe,RefreshCw} from 'lucide-react';
 
 type Connection={id:string;websiteUrl:string;status:string;enabled:boolean;updatedAt:string|null};
 const payload=JSON.stringify({
@@ -70,16 +70,15 @@ export function WebsiteOrderIntegration({businessId,role}:{businessId:string;rol
   catch{setCopied('');setNotice('Copy unavailable. Select the displayed text and copy it manually.');}
  }
  if(!canManage)return null;
- return <section aria-label="Website order integration" className="rounded-2xl border border-line bg-panel p-4 shadow-soft sm:p-5">
+ return <section aria-label="Order webhook settings" className="border-t border-line p-3 sm:p-4">
   <div className="flex flex-wrap items-start justify-between gap-3">
-   <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><ShoppingBag size={22} aria-hidden="true"/></span>
-   <div className="min-w-0 flex-1"><h3 className="text-lg font-bold text-ink">Website orders</h3><p className="mt-1 text-sm text-subtle">Receive checkout orders from your connected website. Review them in Orders.</p></div>
+   <div className="min-w-0 flex-1"><h3 className="text-sm font-bold text-ink">Webhook settings</h3><p className="mt-1 text-xs text-subtle">Connect your website checkout to the existing Orders page.</p></div>
    <button type="button" onClick={()=>{setCopied('');setRevealed(null);void load(generation.current)}} disabled={loading||busy} className={button}><RefreshCw size={16} className={loading?'animate-spin':''} aria-hidden="true"/> Refresh</button>
   </div>
   {error&&<p role="alert" className="mt-4 rounded-xl border border-rose-500/30 p-3 text-sm text-rose-500">{error}</p>}
   {notice&&<p role="status" className="mt-4 text-sm text-subtle">{notice}</p>}
   {loading&&<p role="status" className="mt-4 text-sm text-subtle">Loading connected websites…</p>}
-  {!loading&&!error&&!connections.length&&<div className="mt-4 rounded-xl border border-dashed border-line bg-canvas p-4 text-sm"><Globe size={20} aria-hidden="true" className="mb-2 text-brand"/><p className="font-semibold text-ink">Connect a website first</p><p className="mt-1 text-subtle">Use the website connection setup above, then refresh this list. No second URL is needed.</p></div>}
+  {!loading&&!error&&!connections.length&&<div className="mt-4 rounded-xl border border-dashed border-line bg-canvas p-4 text-sm"><Globe size={20} aria-hidden="true" className="mb-2 text-brand"/><p className="font-semibold text-ink">Connect a website first</p><p className="mt-1 text-subtle">Connect your website above. No second URL is needed.</p></div>}
   {site&&!loading&&<div className="mt-4 space-y-4">
    <label className="block text-sm font-semibold text-ink">Connected website
     <select disabled={busy} value={selected} onChange={e=>{setSelected(e.target.value);setRevealed(null);setCopied('');setNotice('');setError('')}} className="mt-1 w-full rounded-xl border border-line bg-canvas p-3 text-sm">
