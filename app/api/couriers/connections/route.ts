@@ -11,7 +11,7 @@ export async function GET(req:NextRequest){
   const auth=await authorizeCourierManager(req);if(!auth)return reply({error:'Owner or admin access required for this workspace'},403);
   const {data,error}=await auth.db.from('courier_connections').select(columns).eq('business_id',auth.businessId);
   if(error)return reply({error:'Courier settings unavailable. Please retry.'},503);
-  return reply({connections:data??[],bookingEnabled:false});
+  return reply({connections:data??[],bookingEnabled:true,bookingProviders:['redx']});
  }catch{return reply({error:'Courier settings unavailable'},503);}
 }
 export async function POST(req:NextRequest){
@@ -23,7 +23,7 @@ export async function POST(req:NextRequest){
   const credentials_ciphertext=encryptChannelCredential(JSON.stringify(body.credentials),`courier:${auth.businessId}:${body.provider}`);
   const {data,error}=await auth.db.from('courier_connections').upsert({business_id:auth.businessId,provider:body.provider,pickup_name:body.pickupName,pickup_phone:body.pickupPhone,pickup_address:body.pickupAddress,credentials_ciphertext,updated_by:auth.userId,updated_at:new Date().toISOString()},{onConflict:'business_id,provider'}).select(columns).single();
   if(error)return reply({error:'Could not save courier settings'},503);
-  return reply({connection:data,bookingEnabled:false});
+  return reply({connection:data,bookingEnabled:true,bookingProviders:['redx']});
  }catch{return reply({error:'Could not save. Secure credential storage may need configuration.'},503);}
 }
 export async function DELETE(req:NextRequest){

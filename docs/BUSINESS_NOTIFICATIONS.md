@@ -1,0 +1,15 @@
+# Business notifications (Phase 1)
+
+The dashboard header bell opens a mobile-friendly **in-app** notification center. It reports current action categories rather than creating duplicate persisted notification rows. The badge sums current actionable items across categories (99+ when capped). Each card shows its count, and a conversation can appear in both unanswered and delivery-check categories. Clicking a card opens Orders, Inbox, or Products without changing records or automatically navigating when an alert arrives.
+
+- Pending approvals: any source including manual, Telegram, Messenger, WhatsApp, website chat and website checkout.
+- Customers needing a reply: one per conversation with newest inbound activity later than confirmed outbound activity. This matches Inbox priority; queued or uncertain delivery does not count as an answer. Ordinary agents see their assigned and unassigned chats; managers see all.
+- Message delivery checks: unresolved `support_outbox.needs_review` replies. Provider acceptance is uncertain; check Inbox before retrying.
+- Courier delivery issues: managers only; actual shipment problems/holds/returns/cancellations, uncertain bookings, or submitting bookings older than two minutes. Rejected/cancelled order approvals are excluded. Manual fulfillment status alone is not a courier failure.
+- Low/out of stock: active products with a known quantity 0–5; NULL means unknown, and is excluded.
+
+An authenticated, membership-checked aggregate RPC returns only bounded counts and an opaque SHA-256 pending set revision (no customer, order, recipient or tracking identifiers). All categories cap at 100 (shown as 99+). The UI polls on visible mount and every 15 seconds while visible, refreshes on focus/visibility and on demand, prevents overlap, aborts on workspace change/hidden view, and labels failure/stale counts explicitly. A changed pending set, even with the same count, can refresh the surrounding Orders view through `onPendingChanged`; no automatic navigation. This revision covers the newest 100 pending records, matching the count cap.
+
+The existing per-device **Inbox phone notifications opt-in** in Settings, recipient rules, push queue and scheduler are unchanged. The new order/stock/courier notifications are in-app only; they do not send phone notifications, emails or external messages and never request notification permission. No new scheduler or provider is needed.
+
+Apply `202612300010_business_notifications.sql` after order operations 008 and courier shipments 009, before deployment. Test via `tests/business-notifications.sql` against a disposable PostgreSQL DB with the prerequisites installed; it rolls back its fake data. No historical data is changed by the new migration; only read indexes and snapshot/drill-down functions are added. On an explicit courier-card click, an owner/admin-only UUID-array RPC (max 100) uses the exact same predicate to filter Orders; it returns no tracking IDs or customer details and denies agent/foreign workspace access.

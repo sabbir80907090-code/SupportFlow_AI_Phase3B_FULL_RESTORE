@@ -12,13 +12,10 @@ test('Website Integration is a dedicated owner/admin page with a single website 
  assert.match(component,/One-way/);
  assert.match(component,/never changes the website/);
 });
-test('new checkout order alert is scoped to pending website orders of the current workspace',()=>{
- const hook=readIf('../components/website-order-alert.tsx');
- assert.match(hook,/\.eq\(\x27business_id\x27,businessId\)/);
- assert.match(hook,/\.eq\(\x27status\x27,\x27pending\x27\)/);
- assert.match(hook,/\.not\(\x27website_connection_id\x27,\x27is\x27,null\)/);
- assert.match(hook,/setInterval/);
- assert.match(page,/Review website orders/);
+test('checkout orders use the unified business notification center and preserve website source review',()=>{
+ assert.match(page,/<BusinessNotifications/);
+ assert.match(page,/onPendingChanged/);
+ assert.doesNotMatch(page,/pendingWebsiteOrders/);
  assert.match(page,/openOrders\(\x27pending\x27,\x27website_checkout\x27\)/);
 });
 test('order list exposes checkout source, external ID and independent payment status',()=>{
