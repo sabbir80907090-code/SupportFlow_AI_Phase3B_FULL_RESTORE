@@ -2,11 +2,13 @@ import {adminDb} from '@/lib/telegram-server';
 import {discoverPublicStoreUrls,readPublicProductPage} from '@/lib/product-site-import';
 import {canonicalProductSource,productIdentity,type ImportedProduct} from '@/lib/product-url-import';
 import {productIssue} from '@/lib/product-batch-import';
+import {readWebsiteKnowledge} from '@/lib/website-knowledge-sync';
+import {copyWebsiteProductPhoto,WEBSITE_PHOTO_RUN_LIMIT} from '@/lib/website-product-photo';
 
 const BATCH=6;
 type Db=ReturnType<typeof adminDb>;
 type Connection={id:string;business_id:string;website_url:string;frequency_minutes:number;status:string};
-type Claimed=Connection&{run_id:string};
+type Claimed=Connection&{run_id:string;sync_knowledge?:boolean;knowledge_last_sync_at?:string|null};
 type Candidate=ImportedProduct&{direct:boolean;allow_shared_url:boolean;source_url:string};
 
 /** Keep valid variants separate, but don't alternate between conflicting facts for the same identity. */
@@ -49,9 +51,17 @@ export async function processWebsiteSync(db:Db,requested?:Connection){
  if(!data)return {status:requested?'busy':'idle',discovered:0,processed:0,created:0,updated:0,remaining:0};
  const connection=data as Claimed, ids={p_business_id:connection.business_id,p_connection_id:connection.id,p_run_id:connection.run_id};
  const deadline=AbortSignal.timeout(42000),origin=new URL(connection.website_url).origin;
- let processed=0,created=0,updated=0,review=0,seen=0,failure=false;
+ let processed=0,created=0,updated=0,review=0,seen=0,failure=false,photoAttempts=0,photoSkipped=0;
  const warnings:string[]=[];
  try{
+  // Knowledge uses the same lease and scheduler, but a separate small interval
+  // budget so large product queues do not delay public policy updates.
+  if(connection.sync_knowledge&&(requested||!connection.knowledge_last_sync_at||
+    Date.now()-Date.parse(connection.knowledge_last_sync_at)>=connection.frequency_minutes*60_000)){
+   const found=await readWebsiteKnowledge(connection.website_url,AbortSignal.any([deadline,AbortSignal.timeout(14000)])).catch(()=>({articles:[],warnings:['Public knowledge scan could not complete. Existing articles were kept.']}));
+   const knowledge=await fenced(db,'sync_website_knowledge',{...ids,p_articles:found.articles,p_warning:found.warnings.join(' ').slice(0,500)});
+   if(knowledge?.status==='stopped')throw Error('Website sync stopped');
+  }
   const {count:pending,error:pendingError}=await db.from('website_sync_pages').select('id',{count:'exact',head:true}).eq('connection_id',connection.id).eq('status','pending');
   if(pendingError)throw Error('Could not load website page queue');
   if((pending??0)===0){
@@ -71,6 +81,11 @@ export async function processWebsiteSync(db:Db,requested?:Connection){
     if(prepared.candidates.length){
      const result=await fenced(db,'sync_catalogue_products',{...ids,p_products:prepared.candidates});
      created+=Number(result?.created??0);updated+=Number(result?.updated??0);review+=Number(result?.review??0);
+     for(const candidate of Array.isArray(result?.photos)?result.photos:[]){
+      if(photoAttempts>=WEBSITE_PHOTO_RUN_LIMIT||deadline.aborted){photoSkipped++;continue;}
+      photoAttempts++;
+      if(await copyWebsiteProductPhoto(db,ids,candidate,deadline)!=='copied')photoSkipped++;
+     }
     }
     const marked=await fenced(db,'mark_website_sync_page',{...ids,p_page_id:page.id,p_success:true,p_error:null});
     if(!marked)throw Error('Website sync stopped');
@@ -82,6 +97,7 @@ export async function processWebsiteSync(db:Db,requested?:Connection){
     if(!marked)throw Error('Website sync stopped');
    }
   }
+  if(photoSkipped)warnings.push(`${photoSkipped} new product photo(s) could not be copied; add them manually if needed.`);
   if(review)warnings.push(`${review} item(s) need review (ambiguous or missing product facts); existing products were kept.`);
   if(processed>0&&seen===0)warnings.push('No products with verified price and currency were found in this batch.');
  }catch(e){
