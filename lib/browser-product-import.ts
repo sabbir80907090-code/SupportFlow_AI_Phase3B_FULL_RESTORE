@@ -52,7 +52,7 @@ export function normalizeBrowserProducts(data:unknown,sourceUrl:string):Imported
   const price=/^\d+(?:\.\d{1,2})?$/.test(rawPrice)&&Number(rawPrice)<1e12&&numbers.some(n=>Number(n.replace(/,/g,''))===Number(rawPrice))?rawPrice:'';
   const currency=clean(p.currency,3).toUpperCase();
   const description=clean(p.description,5000),sku=clean(p.sku,80),category=clean(p.category,100);
-  const key=source+'|'+name+'|'+price;if(seen.has(key))continue;seen.add(key);
+  const key=JSON.stringify([source,name,sku,currency,price]);if(seen.has(key))continue;seen.add(key);
   result.push({name,description:description&&normalized.includes(norm(description))?description:'',sku:sku&&normalized.includes(norm(sku))?sku:'',category:category&&normalized.includes(norm(category))?category:'',price,currency:/^[A-Z]{3}$/.test(currency)&&(new RegExp('\\b'+currency+'\\b','i').test(markdown)||currency==='BDT'&&evidence.includes('৳')||currency==='EUR'&&evidence.includes('€')||currency==='GBP'&&evidence.includes('£')||currency==='INR'&&evidence.includes('₹'))?currency:'',stock_quantity:'',imageUrl:image&&markdown.includes(image)?image:'',sourceUrl:source});
  }
  return result;

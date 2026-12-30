@@ -1,4 +1,24 @@
 export type ImportedProduct={name:string;description:string;sku:string;category:string;price:string;currency:string;stock_quantity:string;imageUrl:string;sourceUrl:string};
+// Remove only common analytics parameters; preserve meaningful query strings,
+// fragments (which can select a variant), and the case of the product path.
+export function canonicalProductSource(value:string){
+ try{
+  const u=new URL(value.trim());
+  if(u.protocol!=='https:'||u.port||u.username||u.password||!u.hostname.includes('.')||/^\d+(?:\.\d+){3}$/.test(u.hostname)||u.hostname.endsWith('.local')||u.hostname.endsWith('.internal'))return '';
+  const path=u.pathname.replace(/\/+$/,'')||'/';
+  const query=u.search.slice(1).split('&').filter(part=>part&&!/^(?:utm_[a-z0-9_]+|fbclid|gclid|msclkid)$/i.test(part.split('=')[0])).join('&');
+  const result=u.origin+path+(query?'?'+query:'')+u.hash;
+  return result.length<=2048?result:'';
+ }catch{return '';}
+}
+const normalProductText=(text:string)=>text.trim().replace(/\s+/g,' ').toLowerCase();
+export function productIdentity(p:ImportedProduct){
+ return JSON.stringify([canonicalProductSource(p.sourceUrl)||p.sourceUrl,p.currency.trim().toUpperCase(),p.sku.trim()?'sku:'+p.sku.trim().toLowerCase():'name:'+normalProductText(p.name)]);
+}
+export function productObservationKey(p:ImportedProduct){
+ return JSON.stringify([productIdentity(p),p.price.trim()===''?'':String(Number(p.price)),p.stock_quantity.trim(),normalProductText(p.name)]);
+}
+
 function decode(text:string){return text.replace(/&(?:amp|quot|apos|lt|gt|nbsp|#(\d+)|#x([0-9a-f]+));/gi,(match,decimal,hex)=>{const named:Record<string,string>={'&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>','&nbsp;':' '};if(decimal||hex){const code=parseInt(decimal||hex,decimal?10:16);return code>0&&code<=0x10ffff?String.fromCodePoint(code):''}return named[match.toLowerCase()]??match});}
 const text=(v:unknown,max:number)=>decode(typeof v==='string'?v:typeof v==='number'?String(v):'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
 const amount=(v:unknown)=>{const value=typeof v==='number'?String(v):typeof v==='string'?v.trim():'';return /^\d+(?:\.\d{1,2})?$/.test(value)&&Number(value)<1e12?value:''};
@@ -56,7 +76,10 @@ export function parseProductPage(html:string,sourceUrl:string):ImportedProduct[]
   const types=Array.isArray(value['@type'])?value['@type']:[value['@type']];
   if(types.some((t:unknown)=>typeof t==='string'&&/(?:^|\/)Product$/.test(t))&&typeof value.name==='string'){
    const offers=Array.isArray(value.offers)?value.offers:[value.offers];
-   const offer=offers.find((o:any)=>o&&amount(o.price)!=='')??offers[0]??{};
+   const priced=offers.filter((o:any)=>o&&amount(o.price)!=='');
+   const distinctPrices=new Set(priced.map((o:any)=>JSON.stringify([Number(o.price),o.priceCurrency??''])));
+   // A generic Product with conflicting offers is not evidence for a single variant price.
+   const offer=distinctPrices.size>1?{}:priced[0]??offers[0]??{};
    const qty=offer.inventoryLevel?.value??value.inventoryLevel?.value;
    products.push({name:text(value.name,160),description:text(value.description,5000),sku:text(value.sku,80),category:text(value.category,100),price:amount(offer.price),currency:/^[A-Z]{3}$/.test(offer.priceCurrency)?offer.priceCurrency:'',stock_quantity:Number.isInteger(qty)&&qty>=0?String(qty):offer.availability?.endsWith('/OutOfStock')?'0':'',imageUrl:image(value.image,sourceUrl),sourceUrl:image(value.url??offer.url,sourceUrl)||sourceUrl});
   }
@@ -115,5 +138,5 @@ export function parseProductPage(html:string,sourceUrl:string):ImportedProduct[]
   }
  }
  if(!products.length)products.push(...productCards(html,sourceUrl));
- return products.filter((p,i,list)=>p.name&&list.findIndex(v=>v.name===p.name&&v.sku===p.sku&&v.price===p.price)===i);
+ const observed=new Set<string>();return products.filter(p=>{const key=productObservationKey(p);if(!p.name||observed.has(key))return false;observed.add(key);return true;});
 }

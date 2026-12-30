@@ -1,5 +1,5 @@
 import {fetchPublicUrl,publicUrl} from '@/lib/public-url-fetch';
-import {parseProductPage,type ImportedProduct} from '@/lib/product-url-import';
+import {parseProductPage,productObservationKey,type ImportedProduct} from '@/lib/product-url-import';
 
 const MAX_PAGES=12;
 const MAX_PAGE_BYTES=2_097_152;
@@ -66,13 +66,14 @@ export function rankSitemapCandidates(urls:string[]):Candidate[]{
   .map(url=>{const path=new URL(url).pathname;const kind:Candidate['kind']=productPath(path)?'product':categoryPath(path)?'category':'other';return {url,kind,score:kind==='product'?100:kind==='category'?70:15};})
   .filter(item=>item.score>=15).sort((a,b)=>b.score-a.score);
 }
-async function safeFetch(url:string,kind:'page'|'sitemap'='page'){
- return fetchPublicUrl(url,MAX_PAGE_BYTES,kind,0,AbortSignal.timeout(PAGE_TIMEOUT_MS));
+async function safeFetch(url:string,kind:'page'|'sitemap'='page',deadline?:AbortSignal,origin?:string){
+ const signal=deadline?AbortSignal.any([deadline,AbortSignal.timeout(PAGE_TIMEOUT_MS)]):AbortSignal.timeout(PAGE_TIMEOUT_MS);
+ return fetchPublicUrl(url,MAX_PAGE_BYTES,kind,0,signal,origin);
 }
-async function sitemapDiscovery(origin:string,startHtml:string){
+async function sitemapDiscovery(origin:string,startHtml:string,deadline?:AbortSignal){
  const sitemapUrls=new Set<string>();
  const robotsUrl=origin+'/robots.txt',defaultMap=origin+'/sitemap.xml';
- const [robots,map]=await Promise.allSettled([safeFetch(robotsUrl,'sitemap'),safeFetch(defaultMap,'sitemap')]);
+ const [robots,map]=await Promise.allSettled([safeFetch(robotsUrl,'sitemap',deadline,origin),safeFetch(defaultMap,'sitemap',deadline,origin)]);
  if(robots.status==='fulfilled'){
   for(const line of robots.value.body.toString('utf8').split(/\r?\n/)){
    const match=line.match(/^\s*sitemap\s*:\s*(\S+)/i);if(match){const safe=safeSameOrigin(match[1],robotsUrl,origin);if(safe)sitemapUrls.add(safe);}
@@ -91,7 +92,8 @@ async function sitemapDiscovery(origin:string,startHtml:string){
    const locs=parseSitemapLocations(xml,sitemap);
    if(/<sitemapindex\b/i.test(xml)){
     for(const child of locs.slice(0,10)){
-     try{const nested=await safeFetch(child,'sitemap');discovered.push(...parseSitemapLocations(nested.body.toString('utf8'),child));}catch{/* Ignore an unavailable nested sitemap. */}
+     if(deadline?.aborted)break;
+     try{const nested=await safeFetch(child,'sitemap',deadline,origin);discovered.push(...parseSitemapLocations(nested.body.toString('utf8'),child));}catch{/* Ignore an unavailable nested sitemap. */}
     }
    }else discovered.push(...locs);
   }catch{/* Sitemaps are optional; continue with discovered page links. */}
@@ -108,7 +110,7 @@ async function mapLimit<T,R>(items:T[],limit:number,work:(item:T)=>Promise<R>){
 function dedupeProducts(products:ImportedProduct[]){
  const seen=new Set<string>(),result:ImportedProduct[]=[];
  for(const p of products){
-  const key=p.sku.trim()?'sku:'+p.sku.trim().toLowerCase():p.sourceUrl?'url:'+p.sourceUrl.replace(/\/$/,'').toLowerCase():'name:'+p.name.trim().toLowerCase()+'|'+p.price+'|'+p.currency;
+  const key=productObservationKey(p);
   if(!p.name.trim()||seen.has(key))continue;seen.add(key);result.push(p);
   if(result.length>=100)break;
  }
@@ -151,12 +153,12 @@ export async function crawlPublicStore(value:string){
 }
 
 /** Discover a bounded public catalogue URL list for persistent, multi-batch sync. */
-export async function discoverPublicStoreUrls(value:string){
+export async function discoverPublicStoreUrls(value:string,deadline=AbortSignal.timeout(18000)){
  const start=publicUrl(value).href,origin=new URL(start).origin,warnings:string[]=[];
- const first=await safeFetch(start,'page');
+ const first=await safeFetch(start,'page',deadline,origin);
  const links=extractSiteCandidates(first.body.toString('utf8'),first.url);
  let sitemap:string[]=[];
- try{sitemap=await sitemapDiscovery(origin,first.body.toString('utf8'));}catch{warnings.push('The sitemap could not be fully read; linked pages will still be checked.');}
+ try{sitemap=await sitemapDiscovery(origin,first.body.toString('utf8'),deadline);if(deadline.aborted)warnings.push('Sitemap discovery reached its time limit; available links were queued.');}catch{warnings.push('The sitemap could not be fully read; linked pages will still be checked.');}
  const urls=new Set<string>([start]);
  for(const item of links){if(item.kind==='product'||item.kind==='category'||item.kind==='pagination')urls.add(item.url);}
  for(const item of sitemap){
@@ -165,7 +167,7 @@ export async function discoverPublicStoreUrls(value:string){
  }
  return {urls:[...urls].slice(0,10000),warnings,pagesDiscovered:urls.size};
 }
-export async function readPublicProductPage(value:string){
- const page=await safeFetch(value,'page');
+export async function readPublicProductPage(value:string,deadline?:AbortSignal,origin?:string){
+ const page=await safeFetch(value,'page',deadline,origin);
  return {url:page.url,products:parseProductPage(page.body.toString('utf8'),page.url)};
 }

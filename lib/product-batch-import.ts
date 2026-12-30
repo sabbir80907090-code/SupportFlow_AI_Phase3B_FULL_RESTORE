@@ -1,5 +1,5 @@
 import type {ImportedProduct} from './product-url-import';
-export type ImportRow={id:string;product:ImportedProduct;selected:boolean;saved:boolean;error:string;warning:string;imagePath?:string};
+export type ImportRow={id:string;product:ImportedProduct;selected:boolean;saved:boolean;error:string;warning:string;imagePath?:string;observationKey?:string;result?:'added'|'existing'};
 export function productIssue(p:ImportedProduct):string{
  if(!p.name.trim()||p.name.trim().length>160)return 'Enter a product name (up to 160 characters).';
  if(!/^\d+(?:\.\d{1,2})?$/.test(p.price.trim())||Number(p.price)>=1e12)return 'Enter a valid price, including 0 for a free product.';

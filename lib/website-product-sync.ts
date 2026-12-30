@@ -1,89 +1,96 @@
-import {createHash} from 'node:crypto';
 import {adminDb} from '@/lib/telegram-server';
 import {discoverPublicStoreUrls,readPublicProductPage} from '@/lib/product-site-import';
-import type {ImportedProduct} from '@/lib/product-url-import';
+import {canonicalProductSource,productIdentity,type ImportedProduct} from '@/lib/product-url-import';
+import {productIssue} from '@/lib/product-batch-import';
 
-const BATCH=10;
+const BATCH=6;
 type Db=ReturnType<typeof adminDb>;
 type Connection={id:string;business_id:string;website_url:string;frequency_minutes:number;status:string};
-function hash(p:ImportedProduct){return createHash('sha256').update(JSON.stringify([p.name,p.description,p.sku,p.category,p.price,p.currency,p.stock_quantity])).digest('hex');}
-export async function processWebsiteSync(db:Db,connection:Connection){
- const {count:pendingBefore}=await db.from('website_sync_pages').select('id',{count:'exact',head:true}).eq('connection_id',connection.id).eq('status','pending');
- const newCycle=(pendingBefore??0)===0;
- if(newCycle){
-  await db.from('website_sync_pages').update({status:'pending',attempts:0,last_error:null,processed_at:null}).eq('connection_id',connection.id);
+type Claimed=Connection&{run_id:string};
+type Candidate=ImportedProduct&{direct:boolean;allow_shared_url:boolean;source_url:string};
+
+/** Keep valid variants separate, but don't alternate between conflicting facts for the same identity. */
+export function websitePageProducts(products:ImportedProduct[],pageUrl:string,origin:string){
+ const page=canonicalProductSource(pageUrl),groups=new Map<string,ImportedProduct[]>();
+ let review=0;
+ for(const p of products){
+  const source=canonicalProductSource(p.sourceUrl||pageUrl);
+  if(!source||new URL(source).origin!==origin||productIssue(p)){review++;continue;}
+  const normalized={...p,sourceUrl:source,currency:p.currency.trim().toUpperCase()};
+  const key=productIdentity(normalized);
+  const list=groups.get(key)??[];list.push(normalized);groups.set(key,list);
  }
- const {data:run,error:runError}=await db.from('website_sync_runs').insert({connection_id:connection.id,status:'running'}).select('id').single();
- if(runError||!run)throw Error('Could not start sync run');
- let discovered=0,processed=0,created=0,updated=0;let fatal='';
+ const counts=new Map<string,number>();
+ for(const group of groups.values())counts.set(group[0].sourceUrl,(counts.get(group[0].sourceUrl)??0)+1);
+ const candidates:Candidate[]=[];
+ for(const group of groups.values()){
+  const prices=new Set(group.map(p=>Number(p.price)));
+  const stocks=new Set(group.filter(p=>p.stock_quantity.trim()!=='').map(p=>Number(p.stock_quantity)));
+  const names=new Set(group.map(p=>p.name.trim().replace(/\s+/g,' ').toLowerCase()));
+  if(prices.size>1||stocks.size>1||names.size>1){review++;continue;}
+  // Prefer the most complete observation, never fabricate a value from non-product text.
+  const p=group.reduce((a,b)=>[b.description,b.category,b.stock_quantity,b.imageUrl].filter(Boolean).length>
+   [a.description,a.category,a.stock_quantity,a.imageUrl].filter(Boolean).length?b:a);
+  candidates.push({...p,stock_quantity:p.stock_quantity||group.find(x=>x.stock_quantity!=='')?.stock_quantity||'',source_url:p.sourceUrl,
+   direct:p.sourceUrl===page,allow_shared_url:(counts.get(p.sourceUrl)??0)>1});
+ }
+ return {candidates:candidates.slice(0,100),review};
+}
+async function fenced(db:Db,name:string,args:Record<string,unknown>){
+ const {data,error}=await db.rpc(name,args);
+ if(error)throw Error('Website sync database operation failed');
+ return data;
+}
+export async function processWebsiteSync(db:Db,requested?:Connection){
+ const {data,error}=await db.rpc('claim_website_sync_run',{
+  p_business_id:requested?.business_id??null,p_connection_id:requested?.id??null,p_force:!!requested,
+ });
+ if(error)throw Error('Could not claim website sync');
+ if(!data)return {status:requested?'busy':'idle',discovered:0,processed:0,created:0,updated:0,remaining:0};
+ const connection=data as Claimed, ids={p_business_id:connection.business_id,p_connection_id:connection.id,p_run_id:connection.run_id};
+ const deadline=AbortSignal.timeout(42000),origin=new URL(connection.website_url).origin;
+ let processed=0,created=0,updated=0,review=0,seen=0,failure=false;
+ const warnings:string[]=[];
  try{
-  let warnings:string[]=[];
-  if(newCycle){
-   const discovery=await discoverPublicStoreUrls(connection.website_url);
-   warnings=discovery.warnings;discovered=discovery.urls.length;
-   const pageRows=discovery.urls.map(page_url=>({connection_id:connection.id,page_url,status:'pending'}));
-   for(let i=0;i<pageRows.length;i+=500){
-    const {error}=await db.from('website_sync_pages').upsert(pageRows.slice(i,i+500),{onConflict:'connection_id,page_url',ignoreDuplicates:true});
-    if(error)throw Error('Could not queue website pages');
-   }
-  }else{
-   const {count}=await db.from('website_sync_pages').select('id',{count:'exact',head:true}).eq('connection_id',connection.id);
-   discovered=count??0;
+  const {count:pending,error:pendingError}=await db.from('website_sync_pages').select('id',{count:'exact',head:true}).eq('connection_id',connection.id).eq('status','pending');
+  if(pendingError)throw Error('Could not load website page queue');
+  if((pending??0)===0){
+   const discovery=await discoverPublicStoreUrls(connection.website_url,AbortSignal.any([deadline,AbortSignal.timeout(18000)]));
+   warnings.push(...discovery.warnings);
+   if(!await fenced(db,'prepare_website_sync_pages',{...ids,p_urls:discovery.urls}))throw Error('Website sync stopped or discovery unavailable');
   }
-  const {data:pages,error:pageError}=await db.from('website_sync_pages').select('id,page_url,attempts').eq('connection_id',connection.id).eq('status','pending').order('created_at').limit(BATCH);
+  const {data:pages,error:pageError}=await db.from('website_sync_pages').select('id,page_url').eq('connection_id',connection.id).eq('status','pending').order('created_at').limit(BATCH);
   if(pageError)throw Error('Could not load website page queue');
   for(const page of pages??[]){
+   if(deadline.aborted)break;
    try{
-    const result=await readPublicProductPage(page.page_url);
-    for(const p of result.products){
-     const source=p.sourceUrl||result.url;
-     if(new URL(source).origin!==new URL(connection.website_url).origin||!p.price)continue;
-     const fingerprint=hash(p);
-     const {data:existing,error:lookupError}=await db.from('business_products').select('id,source_hash,stock_quantity,description,sku,category').eq('business_id',connection.business_id).eq('source_connection_id',connection.id).eq('source_url',source).maybeSingle();
-     if(lookupError)throw Error('Product lookup failed');
-     const payload={name:p.name,description:p.description||existing?.description||null,sku:p.sku||existing?.sku||null,category:p.category||existing?.category||null,price:Number(p.price),currency:/^[A-Z]{3}$/.test(p.currency)?p.currency:'BDT',stock_quantity:p.stock_quantity===''?(existing?.stock_quantity??null):Number(p.stock_quantity),source_connection_id:connection.id,source_url:source,source_hash:fingerprint,updated_at:new Date().toISOString()};
-     if(existing){
-      if(existing.source_hash!==fingerprint){const {error}=await db.from('business_products').update(payload).eq('id',existing.id).eq('business_id',connection.business_id);if(error)throw Error('Product update failed');updated++;}
-     }else{
-      const {error}=await db.from('business_products').insert({...payload,business_id:connection.business_id,is_active:true});
-      if(error)throw Error('Product insert failed');created++;
-     }
+    // Fetch only the connected public origin, under a run-wide deadline.
+    const result=await readPublicProductPage(page.page_url,deadline,origin);
+    const prepared=websitePageProducts(result.products,result.url,origin);
+    review+=prepared.review;seen+=prepared.candidates.length;
+    if(prepared.candidates.length){
+     const result=await fenced(db,'sync_catalogue_products',{...ids,p_products:prepared.candidates});
+     created+=Number(result?.created??0);updated+=Number(result?.updated??0);review+=Number(result?.review??0);
     }
-    await db.from('website_sync_pages').update({status:'done',processed_at:new Date().toISOString(),attempts:(page.attempts??0)+1,last_error:null}).eq('id',page.id).eq('connection_id',connection.id);
+    const marked=await fenced(db,'mark_website_sync_page',{...ids,p_page_id:page.id,p_success:true,p_error:null});
+    if(!marked)throw Error('Website sync stopped');
     processed++;
-   }catch(e){
-    const attempts=(page.attempts??0)+1;
-    await db.from('website_sync_pages').update({status:attempts>=3?'error':'pending',attempts,last_error:'Page could not be read or synced'}).eq('id',page.id).eq('connection_id',connection.id);
+   }catch{
+    // A deadline is safe to continue in the next batch, not a page failure.
+    if(deadline.aborted)break;
+    const marked=await fenced(db,'mark_website_sync_page',{...ids,p_page_id:page.id,p_success:false,p_error:'Page could not be read or synced'});
+    if(!marked)throw Error('Website sync stopped');
    }
   }
-  const {count:remaining}=await db.from('website_sync_pages').select('id',{count:'exact',head:true}).eq('connection_id',connection.id).eq('status','pending');
-  const complete=(remaining??0)===0;
-  const now=new Date().toISOString();
-  await db.from('website_sync_connections').update({
-   status:'active',last_sync_at:now,last_status:complete?'completed':'partial',
-   last_error:warnings.join(' ').slice(0,500)||null,
-   pages_discovered:discovered,pages_processed:processed,products_synced:created+updated,
-   next_sync_at:complete?new Date(Date.now()+connection.frequency_minutes*60000).toISOString():now,
-   updated_at:now
-  }).eq('id',connection.id).eq('business_id',connection.business_id);
-  const status=complete?'completed':'partial';
-  await db.from('website_sync_runs').update({status,pages_discovered:discovered,pages_processed:processed,products_created:created,products_updated:updated,finished_at:now,error:warnings.join(' ').slice(0,500)||null}).eq('id',run.id);
-  return {status,discovered,processed,created,updated,remaining:remaining??0};
+  if(review)warnings.push(`${review} item(s) need review (ambiguous or missing product facts); existing products were kept.`);
+  if(processed>0&&seen===0)warnings.push('No products with verified price and currency were found in this batch.');
  }catch(e){
-  fatal=e instanceof Error?e.message:'Sync failed';
-  const now=new Date().toISOString();
-  await db.from('website_sync_connections').update({last_status:'failed',last_error:fatal,next_sync_at:new Date(Date.now()+3600000).toISOString(),updated_at:now}).eq('id',connection.id);
-  await db.from('website_sync_runs').update({status:'failed',error:fatal,finished_at:now,pages_discovered:discovered,pages_processed:processed,products_created:created,products_updated:updated}).eq('id',run.id);
-  throw e;
+  failure=true;warnings.push(e instanceof Error?e.message:'Website sync failed');
  }
+ const result=await fenced(db,'finish_website_sync_run',{...ids,p_processed:processed,p_created:created,p_updated:updated,p_warning:warnings.join(' ').slice(0,500),p_failed:failure});
+ return {connectionId:connection.id,...result};
 }
 export async function processDueWebsiteSync(db:Db){
- const {data,error}=await db.from('website_sync_connections').select('id,business_id,website_url,frequency_minutes,status').eq('status','active').lte('next_sync_at',new Date().toISOString()).order('next_sync_at').limit(5);
- if(error)throw Error('Could not load due website syncs');
- const results=[];
- for(const c of (data??[]) as Connection[]){
-  try{results.push({connectionId:c.id,...await processWebsiteSync(db,c)});}
-  catch{results.push({connectionId:c.id,status:'failed'});}
- }
- return results;
+ const result=await processWebsiteSync(db);
+ return result.status==='idle'?[]:[result];
 }

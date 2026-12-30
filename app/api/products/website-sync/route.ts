@@ -1,7 +1,10 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {adminDb} from '@/lib/telegram-server';
 import {publicUrl} from '@/lib/public-url-fetch';
+import {canonicalProductSource} from '@/lib/product-url-import';
 import {processWebsiteSync} from '@/lib/website-product-sync';
+export const runtime='nodejs';
+export const maxDuration=60;
 async function access(req:NextRequest,businessId:string){
  const auth=req.headers.get('authorization')??'';if(!auth.startsWith('Bearer '))return null;
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY;if(!url||!key)return null;
@@ -23,32 +26,28 @@ export async function POST(req:NextRequest){
  let body:any;try{body=await req.json()}catch{return fail('Invalid request')}
  const id=String(body.businessId??''),auth=await access(req,id);if(!auth)return fail('Owner or Admin access required',403);
  try{
-  const website=publicUrl(String(body.url??'')).href;
+  const website=canonicalProductSource(publicUrl(String(body.url??'')).href);if(!website)return fail('Enter a public HTTPS website.');
   const frequency=Number(body.frequencyMinutes??360);if(![60,360,720,1440].includes(frequency))return fail('Choose a supported sync interval');
   const {data:existing}=await auth.db.from('website_sync_connections').select('id,status').eq('business_id',id).eq('website_url',website).maybeSingle();
   if(existing&&existing.status!=='disconnected')return fail('This website is already connected');
   const {data:connection,error}=existing
    ?await auth.db.from('website_sync_connections').update({status:'active',frequency_minutes:frequency,next_sync_at:new Date().toISOString(),last_error:null,updated_at:new Date().toISOString()}).eq('id',existing.id).eq('business_id',id).select('id,business_id,website_url,status,frequency_minutes,next_sync_at,last_sync_at,last_status').single()
    :await auth.db.from('website_sync_connections').insert({business_id:id,website_url:website,frequency_minutes:frequency,created_by:auth.user.id,status:'active',next_sync_at:new Date().toISOString()}).select('id,business_id,website_url,status,frequency_minutes,next_sync_at,last_sync_at,last_status').single();
-  if(error||!connection)return fail('Could not connect website',503);
+  if(error||!connection)return error?.code==='23505'?fail('This website is already connected'):fail('Could not connect website',503);
   return NextResponse.json({connection},{status:201});
  }catch(e){return fail(e instanceof Error?e.message:'Invalid public website URL')}
 }
 export async function PATCH(req:NextRequest){
  let body:any;try{body=await req.json()}catch{return fail('Invalid request')}
  const id=String(body.businessId??''),connectionId=String(body.connectionId??''),auth=await access(req,id);if(!auth)return fail('Owner or Admin access required',403);
- const patch:Record<string,unknown>={updated_at:new Date().toISOString()};
  if(body.action==='sync-now'){
   const {data:connection,error}=await auth.db.from('website_sync_connections').select('id,business_id,website_url,frequency_minutes,status').eq('id',connectionId).eq('business_id',id).maybeSingle();
   if(error||!connection||connection.status==='disconnected')return fail('Website connection not found',404);
   try{return NextResponse.json({result:await processWebsiteSync(auth.db,connection)});}catch{return fail('Website sync failed. Check the sync history.',503);}
  }
- if(body.action==='pause')patch.status='paused';
- else if(body.action==='resume'){patch.status='active';patch.next_sync_at=new Date().toISOString();}
- else if(body.action==='disconnect')patch.status='disconnected';
- else if(body.action==='frequency'&&[60,360,720,1440].includes(Number(body.frequencyMinutes)))patch.frequency_minutes=Number(body.frequencyMinutes);
- else return fail('Unsupported action');
- const {error}=await auth.db.from('website_sync_connections').update(patch).eq('id',connectionId).eq('business_id',id);
+ if(!['pause','resume','disconnect','frequency'].includes(body.action)||body.action==='frequency'&&![60,360,720,1440].includes(Number(body.frequencyMinutes)))return fail('Unsupported action');
+ const {data,error}=await auth.db.rpc('control_website_sync_connection',{p_business_id:id,p_connection_id:connectionId,p_action:body.action,p_frequency:body.action==='frequency'?Number(body.frequencyMinutes):null});
  if(error)return fail('Could not update website connection',503);
+ if(data!==true)return fail('Website connection not found',404);
  return NextResponse.json({ok:true});
 }
