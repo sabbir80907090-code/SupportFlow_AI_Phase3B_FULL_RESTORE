@@ -9,6 +9,7 @@ type Props={
  value:string;
  disabled?:boolean;
  loading?:boolean;
+ allowCustom?:boolean;
  onChange:(value:string)=>void;
 };
 
@@ -17,7 +18,7 @@ const readable=(id:string)=>id.replace(/^models\//,'').split('-').map(part=>
  ?part.charAt(0).toUpperCase()+part.slice(1):part).join(' ');
 
 /** Custom dialog avoids Android's fullscreen native <select> with hundreds of unrelated models. */
-export function AiModelPicker({provider,label,models,value,disabled,loading,onChange}:Props){
+export function AiModelPicker({provider,label,models,value,disabled,loading,allowCustom=true,onChange}:Props){
  const [open,setOpen]=useState(false);
  const [query,setQuery]=useState('');
  const [showAll,setShowAll]=useState(false);
@@ -68,10 +69,10 @@ export function AiModelPicker({provider,label,models,value,disabled,loading,onCh
         {!query&&index===0&&<span className="mt-1 inline-block text-xs font-medium text-emerald-500">Suggested</span>}</span>
        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${id===value?'border-brand bg-brand text-white':'border-line'}`}>{id===value&&<Check size={14}/>}</span>
       </button>)}</div>
-      {!shown.length&&<p className="py-8 text-center text-sm text-subtle">{loading?'Loading models…':'No matching models. Try another search or enter a custom ID.'}</p>}
+      {!shown.length&&<p className="py-8 text-center text-sm text-subtle">{loading?'Loading models…':(allowCustom?'No matching models. Try another search or enter a custom ID.':'No matching models. Discover models from the API key first.')}</p>}
       {!query&&!showAll&&results.length>shown.length&&<button type="button" className="mt-3 w-full rounded-xl border border-line px-4 py-3 text-sm font-semibold" onClick={()=>setShowAll(true)}>Show all {results.length} models</button>}
      </div>
-     <div className="border-t border-line px-4 py-3 sm:px-5"><button type="button" onClick={()=>{setCustomId(value);setCustom(true)}} className="w-full rounded-xl border border-line px-4 py-3 text-sm font-semibold">Enter Custom Model ID</button></div>
+     {allowCustom&&<div className="border-t border-line px-4 py-3 sm:px-5"><button type="button" onClick={()=>{setCustomId(value);setCustom(true)}} className="w-full rounded-xl border border-line px-4 py-3 text-sm font-semibold">Enter Custom Model ID</button></div>}
     </div>:<form className="space-y-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();if(customValid)choose(customId.trim())}}>
      <p className="text-sm text-subtle">Use this only if your provider supports the model. A custom ID is not automatically verified.</p>
      <label className="block text-sm font-semibold">Model ID<input ref={searchRef} autoComplete="off" maxLength={100} value={customId} onChange={e=>setCustomId(e.target.value)} placeholder="e.g. gemini-flash-lite-latest" className="mt-2 w-full rounded-xl border border-line bg-canvas px-3 py-3 text-sm outline-none focus:border-brand"/></label>

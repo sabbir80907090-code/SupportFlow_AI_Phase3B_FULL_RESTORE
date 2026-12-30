@@ -9,6 +9,9 @@ import {interpretCommand} from '@/lib/admin-copilot-provider';
 import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation} from '@/lib/copilot-smart-read';
 import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
 import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor} from '@/lib/copilot-history';
+import {canChooseCopilotModel,signModelSelection,readModelSelection,rankCopilotChoices,type ModelSelection} from '@/lib/copilot-model-selection';
+import {discoverAiModels,type AiProvider} from '@/lib/support-ai-model-discovery';
+import {decryptChannelCredential} from '@/lib/support-channel-credentials';
 export const runtime='nodejs';
 export const maxDuration=60;
 const headers={'Cache-Control':'no-store'};
@@ -30,7 +33,7 @@ async function authorize(req:NextRequest){
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL,publishable=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,secret=process.env.SUPABASE_SERVICE_ROLE_KEY;
  if(!url||!publishable||!secret)throw Error('Service unavailable');
  const userDb=createClient(url,publishable,{global:{headers:{Authorization:'Bearer '+token}},auth:{persistSession:false,autoRefreshToken:false}});
- return {database,userDb,businessId,userId:user.id,secret};
+ return {database,userDb,businessId,userId:user.id,secret,role:member.role};
 }
 type Context=NonNullable<Awaited<ReturnType<typeof authorize>>>;
 function unwrap<T>(result:{data:T|null;error:unknown}):T{
@@ -205,7 +208,12 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
     const namedRead=recognizeBusinessCommand(named.command);
     if(namedRead&&READ_TASKS.has(namedRead.task))return runWorkspaceRead(ctx,named.name,{...namedRead,language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'});
    }
-   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   let selection:ModelSelection|undefined;
+   if(input.modelSelection!==undefined&&input.modelSelection!==null){
+    if(!canChooseCopilotModel(ctx.role))return fail('Only the business owner or admin may choose a model.',403);
+    try{selection=readModelSelection(input.modelSelection,ctx);}catch(e){return fail(e instanceof Error?e.message:'Invalid model choice',409);}
+   }
+   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics,selection)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
@@ -235,6 +243,30 @@ export async function POST(req:NextRequest){
   const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
   let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
   if(!input||typeof input!=='object'||Array.isArray(input))return fail('Invalid request.');
+  // Model discovery is explicit, restricted to the business owner/admin and
+  // never returns plaintext credentials, key hints or models not listed by that key.
+  if(input.action==='models-list'){
+   if(!canChooseCopilotModel(ctx.role))return NextResponse.json({canSelect:false,keys:[]},{headers});
+   const {data,error}=await ctx.database.from('support_ai_api_keys').select('id,label,provider,model').eq('business_id',ctx.businessId).eq('enabled',true).order('priority',{ascending:true}).limit(10);
+   if(error||!data)return fail('Unable to load enabled AI keys.',503);
+   return NextResponse.json({canSelect:true,keys:data.filter(k=>['gemini','openai','anthropic'].includes(k.provider)).map(k=>({id:k.id,label:k.label,provider:k.provider,configuredModel:k.model}))},{headers});
+  }
+  if(input.action==='models-discover'){
+   if(!canChooseCopilotModel(ctx.role))return fail('Only the business owner or admin may choose a model.',403);
+   if(typeof input.keyId!=='string'||!UUID.test(input.keyId))return fail('Invalid API key selection.');
+   const {data:key,error}=await ctx.database.from('support_ai_api_keys').select('id,provider,key_ciphertext').eq('id',input.keyId).eq('business_id',ctx.businessId).eq('enabled',true).maybeSingle();
+   if(error)return fail('Unable to load API key.',503);
+   if(!key||!['gemini','openai','anthropic'].includes(key.provider))return fail('Enabled API key not found.',404);
+   try{
+    const apiKey=decryptChannelCredential(key.key_ciphertext,key.id);
+    const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000);
+    const choices=rankCopilotChoices(key.provider as AiProvider,result.models).map((model,index)=>{
+     const selection={keyId:key.id,provider:key.provider as AiProvider,model};
+     return {...selection,recommended:index===0,token:signModelSelection(selection,ctx)};
+    });
+    return NextResponse.json({choices,discoveredAt:result.discoveredAt},{headers});
+   }catch{return fail('Unable to find compatible models for this API key. Check provider access and retry.',503);}
+  }
   if(input.action==='history-list'){
    const offset=input.offset??0;
    if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)return fail('Invalid history page.');
