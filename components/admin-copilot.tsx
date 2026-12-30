@@ -5,7 +5,7 @@ import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,Mess
 import {CopilotBusinessTools,BusinessItems,type BusinessApproval,type BusinessItem} from './copilot-business-tools';
 import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
-import {groupThreads,shouldSendOnEnter} from '@/lib/copilot-chat-ui';
+import {groupThreads,shouldSendOnEnter,initialCopilotThread,parseCopilotSession,shouldStartNewCopilotChat} from '@/lib/copilot-chat-ui';
 import {CopilotModelPicker,type CopilotChoice} from './copilot-model-picker';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
@@ -24,7 +24,7 @@ const panel='rounded-2xl border border-line bg-panel';
 const accepted=(r:Result)=>['queued','claimed','sent'].includes(r.status);
 const available=(t:Target,now:number)=>Boolean(t.token)&&(!t.expiresAt||t.expiresAt>now);
 
-export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:string;onOpenInbox:()=>void;onOpenOrders:()=>void}){
+export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{businessId:string;actorId:string;onOpenInbox:()=>void;onOpenOrders:()=>void}){
  const [language,setLanguage]=useState<'bn'|'en'>('en');
  const [modelChoice,setModelChoice]=useState<CopilotChoice|null>(null);
  const [noticeLanguage,setNoticeLanguage]=useState<'bn'|'en'>('bn');
@@ -41,7 +41,18 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  const [historyBusy,setHistoryBusy]=useState(true),[historyError,setHistoryError]=useState(''),[moreThreads,setMoreThreads]=useState(false);
  const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(''),[toolsOpen,setToolsOpen]=useState(false),[copyStatus,setCopyStatus]=useState(''),[copiedIndex,setCopiedIndex]=useState<number|null>(null);
- const historyDrawer=useRef<HTMLDialogElement>(null);
+ const historyDrawer=useRef<HTMLDialogElement>(null),copilotRoot=useRef<HTMLElement>(null);
+ const lastActivity=useRef(Date.now()),lastWrite=useRef(0);
+ const sessionKey='bartacare:copilot-view:v1:'+businessId+':'+actorId;
+ function rememberSession(id:string|null,at:number){
+  lastWrite.current=at;
+  try{sessionStorage.setItem(sessionKey,JSON.stringify({threadId:id,lastActivityAt:at}));}catch{/* Private browsing/storage failure should not block chat. */}
+ }
+ function markActivity(){
+  const at=Date.now();lastActivity.current=at;
+  // Throttle session writes; never store prompts, replies, or credentials.
+  if(!historyBusy&&at-lastWrite.current>=1000)rememberSession(threadId,at);
+ }
  const scrollArea=useRef<HTMLDivElement>(null),prependScroll=useRef<{height:number;top:number}|null>(null);
  const skipScroll=useRef(false);
  const lock=useRef(false),dialog=useRef<HTMLDialogElement>(null),composer=useRef<HTMLTextAreaElement>(null),guidedInput=useRef<HTMLInputElement>(null),latest=useRef<HTMLDivElement>(null);
@@ -113,8 +124,10 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   (async()=>{try{
    const data=await askRaw({action:'history-list',offset:0});
    if(!alive)return;setThreads(data.threads);setMoreThreads(Boolean(data.more));
-   if(data.threads.length){
-    const thread=await askRaw({action:'history-open',threadId:data.threads[0].id});
+   let saved=null;try{saved=parseCopilotSession(sessionStorage.getItem(sessionKey));}catch{/* storage unavailable */}
+   const initialId=initialCopilotThread(data.threads,saved);
+   if(initialId){
+    const thread=await askRaw({action:'history-open',threadId:initialId});
     if(alive)showHistory(thread);
    }
   }catch{if(alive)setHistoryError('History unavailable. New replies may not be saved.');}
@@ -122,7 +135,9 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   return()=>{alive=false;lock.current=false;};
  // The Copilot component is keyed by workspace and signed-in user.
  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[businessId]);
+ },[businessId,actorId]);
+ // Record completion as activity, including the initial history load and a reply finishing.
+ useEffect(()=>{if(!historyBusy&&!busy){const at=Date.now();lastActivity.current=at;rememberSession(threadId,at);}},[threadId,historyBusy,busy,sessionKey]);
  async function ask(payload:object){
   const data=await askRaw({...payload,history:true,threadId,...((payload as {action?:string}).action==='preview'&&modelChoice?{modelSelection:modelChoice.token}:{})});
   if(data.historySaved===false)setHistoryError('This exchange was not saved. Keep this screen open if needed.');
@@ -178,14 +193,31 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   const label=action==='scan'?tr('Find confirmed stock-out orders','স্টক শেষ হওয়া অর্ডার খুঁজুন'):tr('Prepare stock-out messages','স্টক শেষের মেসেজ তৈরি করুন');
   void run({action,language:noticeLanguage},label);
  }
- function clearConversation(){
+ function clearConversation(focusComposer=true){
   setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setToolsOpen(false);
-  setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
+  setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
  }
  function reset(){
   if(lock.current||!mayDiscard())return;
-  clearConversation();setReadContext(null);setThreadId(null);setHistoryOpen(false);setHistoryQuery('');
+  clearConversation();setReadContext(null);setThreadId(null);setHistoryOpen(false);setHistoryQuery('');const at=Date.now();lastActivity.current=at;rememberSession(null,at);
  }
+ // A timer never discards local work or an unconfirmed action. The next
+ // explicit prompt opens a new server thread; existing history stays untouched.
+ const protectedWork=Boolean(command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||historyOpen||confirming||busy||historyBusy||pending||preview?.businessApproval||approvalUncertain||error||historyError);
+ useEffect(()=>{
+  function checkIdle(){
+   if(!shouldStartNewCopilotChat({now:Date.now(),lastActivityAt:lastActivity.current,hasChat:Boolean(threadId||turns.length),protectedWork:protectedWork||lock.current||Boolean(copilotRoot.current?.querySelector('dialog[open]'))}))return;
+   clearConversation(false);setThreadId(null);setHistoryQuery('');
+   const at=Date.now();lastActivity.current=at;rememberSession(null,at);
+  }
+  const timer=window.setInterval(checkIdle,1000);
+  document.addEventListener('visibilitychange',checkIdle);
+  window.addEventListener('pageshow',checkIdle);
+  window.addEventListener('focus',checkIdle);
+  return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',checkIdle);window.removeEventListener('pageshow',checkIdle);window.removeEventListener('focus',checkIdle)};
+ // clearConversation and rememberSession use only stable setters and the scoped session key.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[protectedWork,threadId,turns.length,sessionKey]);
  function toggle(id:string){setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):preview?.single?[id]:[...prev,id]);}
  async function approve(){
   if(lock.current||!confirming||!chosen.length||chosen.length!==selected.length)return;
@@ -254,7 +286,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   {icon:MessageSquare,label:tr('Message a customer','কাস্টমারকে মেসেজ'),detail:tr('Use a phone or order number','ফোন বা অর্ডার নম্বর দিয়ে'),fn:()=>setGuided(v=>!v)},
   {icon:Send,label:tr('Notify stock-outs','স্টক শেষের নোটিফিকেশন'),detail:tr('Prepare notices for review','একাধিক কাস্টমারের খসড়া তৈরি'),fn:()=>quick('stock-notices')}
  ];
- return <section lang={language} className="copilot-section copilot-chat-shell">
+ return <section ref={copilotRoot} lang={language} className="copilot-section copilot-chat-shell" onPointerDownCapture={markActivity} onPointerMoveCapture={markActivity} onKeyDownCapture={markActivity} onInputCapture={markActivity} onWheelCapture={markActivity} onTouchMoveCapture={markActivity} onScrollCapture={markActivity}>
   <header className="copilot-chat-header">
    <div className="flex min-w-0 items-center gap-2.5">
     <button type="button" className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-haspopup="dialog" aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{setHistoryQuery('');setHistoryOpen(true);}}><Menu size={22}/></button>

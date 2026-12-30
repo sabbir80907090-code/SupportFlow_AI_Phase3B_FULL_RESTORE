@@ -17,3 +17,25 @@ export function groupThreads<T extends Thread>(threads:T[],query:string,now=new 
 export function shouldSendOnEnter(event:{key:string;shiftKey:boolean;ctrlKey:boolean;altKey:boolean;metaKey:boolean;isComposing:boolean},desktop:boolean){
  return desktop&&event.key==='Enter'&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.isComposing;
 }
+
+// Local view policy only: never deletes history or creates an empty database thread.
+export const COPILOT_IDLE_MS=10*60*1000;
+export type CopilotSession={threadId:string|null;lastActivityAt:number};
+export function parseCopilotSession(raw:string|null):CopilotSession|null{
+ if(!raw)return null;
+ try{
+  const s=JSON.parse(raw);
+  if(!s||!(s.threadId===null||typeof s.threadId==='string'&&s.threadId.length>0&&s.threadId.length<=128)||!Number.isFinite(s.lastActivityAt)||s.lastActivityAt<0)return null;
+  return {threadId:s.threadId,lastActivityAt:s.lastActivityAt};
+ }catch{return null;}
+}
+const recent=(timestamp:number,now:number)=>Number.isFinite(timestamp)&&Number.isFinite(now)&&timestamp<=now&&now-timestamp<COPILOT_IDLE_MS;
+export function initialCopilotThread(threads:Thread[],session:CopilotSession|null,now=Date.now()):string|null{
+ // A locally chosen blank/new view or older thread is respected for this signed-in user/tab.
+ if(session)return recent(session.lastActivityAt,now)?session.threadId:null;
+ const latest=threads[0];
+ return latest&&recent(Date.parse(latest.updated_at),now)?latest.id:null;
+}
+export function shouldStartNewCopilotChat({now,lastActivityAt,hasChat,protectedWork}:{now:number;lastActivityAt:number;hasChat:boolean;protectedWork:boolean}):boolean{
+ return hasChat&&!protectedWork&&Number.isFinite(now)&&Number.isFinite(lastActivityAt)&&now-lastActivityAt>=COPILOT_IDLE_MS;
+}
