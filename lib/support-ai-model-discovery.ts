@@ -24,15 +24,15 @@ export function compatibleModel(provider:AiProvider,item:ModelItem):string|null{
  if(/(audio|realtime|transcrib|tts|image|search|embedding|moderation|instruct|vision-preview)/i.test(id))return null;
  return id;
 }
-export function rankModels(provider:AiProvider,ids:string[]):DiscoveredModels{
+export function rankModels(provider:AiProvider,ids:string[],limit=150):DiscoveredModels{
  const models=[...new Set(ids.filter(validId))].sort((a,b)=>{
   const ai=preferred[provider].indexOf(a),bi=preferred[provider].indexOf(b);
   if(ai!==-1||bi!==-1)return (ai===-1?999:ai)-(bi===-1?999:bi);
   return a.localeCompare(b);
- }).slice(0,150);
+ }).slice(0,Math.max(1,Math.min(1000,limit)));
  return {models,recommended:models[0]??'',discoveredAt:new Date().toISOString()};
 }
-export async function discoverAiModels(provider:AiProvider,apiKey:string):Promise<DiscoveredModels>{
+export async function discoverAiModels(provider:AiProvider,apiKey:string,limit=150):Promise<DiscoveredModels>{
  const endpoint:Record<AiProvider,string>={
   gemini:'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
   openai:'https://api.openai.com/v1/models',
@@ -54,7 +54,7 @@ export async function discoverAiModels(provider:AiProvider,apiKey:string):Promis
   next=provider==='gemini'?payload.nextPageToken:provider==='anthropic'&&payload.has_more?payload.last_id:undefined;
   if(!next)break;
  }
- const result=rankModels(provider,ids);
+ const result=rankModels(provider,ids,limit);
  if(!result.models.length)throw Error('No compatible text-generation models were returned by this API key');
  return result;
 }

@@ -6,6 +6,7 @@ import {CopilotBusinessTools,BusinessItems,type BusinessApproval,type BusinessIt
 import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
 import {groupThreads,shouldSendOnEnter} from '@/lib/copilot-chat-ui';
+import {CopilotModelPicker,type CopilotChoice} from './copilot-model-picker';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
@@ -25,6 +26,7 @@ const available=(t:Target,now:number)=>Boolean(t.token)&&(!t.expiresAt||t.expire
 
 export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:string;onOpenInbox:()=>void;onOpenOrders:()=>void}){
  const [language,setLanguage]=useState<'bn'|'en'>('en');
+ const [modelChoice,setModelChoice]=useState<CopilotChoice|null>(null);
  const [noticeLanguage,setNoticeLanguage]=useState<'bn'|'en'>('bn');
  const tr=(en:string,bn:string)=>language==='bn'?bn:en;
  const number=(n:number)=>n.toLocaleString(language==='bn'?'bn-BD':'en-US');
@@ -115,7 +117,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[businessId]);
  async function ask(payload:object){
-  const data=await askRaw({...payload,history:true,threadId});
+  const data=await askRaw({...payload,history:true,threadId,...((payload as {action?:string}).action==='preview'&&modelChoice?{modelSelection:modelChoice.token}:{})});
   if(data.historySaved===false)setHistoryError('This exchange was not saved. Keep this screen open if needed.');
   else if(data.historySaved===true){
    setThreadId(data.threadId);setHistoryError('');setRestoredContext(Boolean(data.readContext)||restoredContext);
@@ -250,7 +252,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
    <div className="flex min-w-0 items-center gap-2.5">
     <button type="button" className="copilot-icon-button copilot-mobile-history" aria-label={tr('Toggle chat history','চ্যাট হিস্টোরি খুলুন')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>setHistoryOpen(v=>!v)}><PanelLeft size={20}/></button>
     <span className="copilot-brand-mark"><Sparkles size={19}/></span>
-    <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight">BartaCare Copilot</p><p className="hidden truncate text-xs text-subtle sm:block">{tr('Your business, in conversation','কথোপকথনে আপনার ব্যবসা')}</p></div>
+    <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight">BartaCare Copilot</p><CopilotModelPicker language={language} value={modelChoice} disabled={disabled} onChange={setModelChoice} request={askRaw}/></div>
    </div>
    <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
     <button type="button" className="copilot-icon-button" onClick={()=>setLanguage(v=>v==='bn'?'en':'bn')} aria-label={tr('Switch to Bangla','Switch to English')} title={tr('বাংলা','English')}><Globe size={17}/><span className="hidden text-xs font-semibold sm:inline">{tr('বাংলা','EN')}</span></button>

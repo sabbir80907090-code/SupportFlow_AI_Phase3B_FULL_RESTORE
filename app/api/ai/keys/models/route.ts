@@ -2,6 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {authorizedBusiness,failure} from '@/lib/support-telegram-connect';
 import {decryptChannelCredential} from '@/lib/support-channel-credentials';
 import {discoverAiModels,type AiProvider,type DiscoveredModels} from '@/lib/support-ai-model-discovery';
+import {rankCopilotChoices} from '@/lib/copilot-model-selection';
 export const runtime='nodejs';
 const noStore={'Cache-Control':'no-store'};
 const cache=new Map<string,{expires:number;value:DiscoveredModels}>();
@@ -21,7 +22,9 @@ export async function POST(req:NextRequest){
  if(!input.refresh&&saved&&saved.expires>Date.now())return NextResponse.json(saved.value,{headers:noStore});
  try{
   const apiKey=decryptChannelCredential(key.key_ciphertext,key.id);
-  const value=await discoverAiModels(key.provider as AiProvider,apiKey);
+  const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000);
+  const models=rankCopilotChoices(key.provider as AiProvider,result.models);
+  const value={...result,models,recommended:models[0]??''};
   if(cache.size>100)cache.clear();
   cache.set(cacheKey,{expires:Date.now()+5*60*1000,value});
   return NextResponse.json(value,{headers:noStore});
@@ -29,6 +32,6 @@ export async function POST(req:NextRequest){
   const message=e instanceof Error?e.message:'Model discovery failed';
   return failure(message==='Provider rejected the API key or access is restricted'?message:
    message==='No compatible text-generation models were returned by this API key'?message:
-   'Unable to fetch provider models. Retry or use a custom model ID.',503);
+   'Unable to fetch provider models. Check provider access and retry.',503);
  }
 }

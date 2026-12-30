@@ -248,7 +248,12 @@ test('Moderator RPC is server-only, checks the actor and keeps direct RLS intact
 
 test('POST checks real membership for every role and queues only a matching approved reply',async()=>{
  const {ctx,db}=setup();
- const queued=[];
+ const queued=[],discovered=[],chosenModels=[];
+ db.support_ai_api_keys=[
+  {id:uuid(80),business_id:A,label:'Business OpenAI',provider:'openai',model:'configured-model',enabled:true,priority:1,key_ciphertext:'business-cipher'},
+  {id:uuid(81),business_id:A,label:'Disabled key',provider:'gemini',model:'configured-model',enabled:false,priority:2,key_ciphertext:'disabled-cipher'},
+  {id:uuid(82),business_id:B,label:'Foreign key',provider:'anthropic',model:'configured-model',enabled:true,priority:1,key_ciphertext:'foreign-cipher'}
+ ];
  db.support_outbox=[];
  db.support_conversations[0].assigned_to=null;
  const scoped={from(table){
@@ -265,7 +270,10 @@ test('POST checks real membership for every role and queues only a matching appr
   'next/server':{NextResponse:Response},
   '@supabase/supabase-js':{createClient:()=>client},
   '@/lib/support-telegram-connect':{db:()=>server},
-  '@/lib/admin-copilot-provider':{interpretCommand:async(_db,_workspace,command)=>{
+  '@/lib/support-channel-credentials':{decryptChannelCredential:(cipher,id)=>{assert.equal(cipher,'business-cipher');assert.equal(id,uuid(80));return 'mock-provider-key';}},
+  '@/lib/support-ai-model-discovery':{discoverAiModels:async(provider,key)=>{assert.equal(provider,'openai');assert.equal(key,'mock-provider-key');discovered.push(provider);return {models:['gpt-5-mini','gpt-5','gpt-5-pro','gpt-4.1','gpt-4.1-mini'],discoveredAt:'2026-12-30T00:00:00Z'};}},
+  '@/lib/admin-copilot-provider':{interpretCommand:async(_db,_workspace,command,_stock,_topics,selection)=>{
+   if(selection)chosenModels.push(selection);
    if(command==='কয় টি product আছে maxxn এ'||command==='কয় টি product আছে other এ')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
    if(command==='Could you give me the total number of saved products, please?')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
    if(command==='I need a catalog total for other workspace')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:'other'}),command);
@@ -282,6 +290,23 @@ test('POST checks real membership for every role and queues only a matching appr
  const post=(input,business=A,token='session')=>route.POST(new Request('https://mock.invalid/api/copilot',{
   method:'POST',headers:{authorization:'Bearer '+token,'x-business-id':business},body:JSON.stringify(input)
  }));
+ const modelList=await post({action:'models-list'});assert.equal(modelList.status,200);
+ const keys=await modelList.json();assert.equal(keys.canSelect,true);assert.deepEqual(keys.keys.map(k=>k.id),[uuid(80)]);
+ assert.doesNotMatch(JSON.stringify(keys),/cipher|foreign-cipher|key_hint/);
+ assert.equal((await post({action:'models-discover',keyId:uuid(81)})).status,404);
+ assert.equal((await post({action:'models-discover',keyId:uuid(82)})).status,404);
+ assert.equal(discovered.length,0);
+ const models=await post({action:'models-discover',keyId:uuid(80)});assert.equal(models.status,200);
+ const available=await models.json();assert.equal(available.choices.length,4);assert.equal(available.choices[0].model,'gpt-5-pro');assert.doesNotMatch(JSON.stringify(available),/mock-provider-key|business-cipher/);
+ const pick=available.choices[0];
+ const selectedResponse=await post({action:'preview',command:'Could you give me the total number of saved products, please?',modelSelection:pick.token});
+ assert.equal(selectedResponse.status,200);assert.deepEqual(chosenModels[0],{keyId:uuid(80),provider:'openai',model:'gpt-5-pro'});
+ assert.equal((await post({action:'preview',command:'Could you give me the total number of saved products, please?',modelSelection:pick.token+'forged'})).status,409);
+ db.business_members[0].role='agent';
+ assert.deepEqual(await (await post({action:'models-list'})).json(),{canSelect:false,keys:[]});
+ assert.equal((await post({action:'models-discover',keyId:uuid(80)})).status,403);
+ assert.equal((await post({action:'preview',command:'Could you give me the total number of saved products, please?',modelSelection:pick.token})).status,403);
+ db.business_members[0].role='admin';
  const request={action:'message-preview',identifier:uuid(9),text:'ধন্যবাদ'};
  let approval;
  for(const role of ['owner','admin','agent']){

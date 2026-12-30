@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import {authorizedBusiness,failure} from '@/lib/support-telegram-connect';
-import {encryptChannelCredential} from '@/lib/support-channel-credentials';
+import {encryptChannelCredential,decryptChannelCredential} from '@/lib/support-channel-credentials';
 import {detectAiProvider} from '@/lib/ai-provider-detection';
 import {discoverAiModels,type AiProvider} from '@/lib/support-ai-model-discovery';
 export const runtime='nodejs';
@@ -22,9 +22,8 @@ export async function POST(req:NextRequest){
  const provider=detected??input.provider;
  if(!provider)return failure('Could not recognize provider. Select Google Gemini, OpenAI or Anthropic manually.');
  if(detected&&input.provider&&input.provider!==detected)return failure('Selected provider does not match this API key.');
- const defaults:Record<string,string>={gemini:'gemini-flash-lite-latest',openai:'gpt-4.1-mini',anthropic:'claude-sonnet-4-5'};
- if(!Object.hasOwn(defaults,provider))return failure('Unsupported AI provider');
- const model=String(input.model??defaults[provider]).trim();
+ if(!['gemini','openai','anthropic'].includes(provider))return failure('Unsupported AI provider');
+ const model=String(input.model??'').trim();
  if(label.length<1||label.length>80||model.length<2||model.length>100||!/^[a-zA-Z0-9._:-]+$/.test(model)||apiKey.length<20||apiKey.length>512)return failure('Invalid label, model or API key');
  const {count,error:ce}=await ctx.database.from('support_ai_api_keys').select('id',{count:'exact',head:true}).eq('business_id',ctx.businessId);
  if(ce)return failure('Unable to check key limit',503);
@@ -38,8 +37,9 @@ export async function POST(req:NextRequest){
  }catch{return failure('Unable to verify provider API key',503)}
  // Validate provider access and choose only a model returned for this key.
  let discovered;
- try{discovered=await discoverAiModels(provider as AiProvider,apiKey)}catch{return failure('Could not verify API key or available text models',400)}
- const selectedModel=discovered.models.includes(model)?model:discovered.recommended;
+ try{discovered=await discoverAiModels(provider as AiProvider,apiKey,1000)}catch{return failure('Could not verify API key or available text models',400)}
+ if(!discovered.models.includes(model))return failure('Selected model is not available for this API key. Discover models again.',400);
+ const selectedModel=model;
  let cipher:string;try{cipher=encryptChannelCredential(apiKey,id)}catch{return failure('Encryption unavailable',503)}
  const {error}=await ctx.database.from('support_ai_api_keys').insert({id,business_id:ctx.businessId,label,provider,model:selectedModel,key_ciphertext:cipher,key_hint:apiKey.slice(-4),priority:Math.max(1,Math.min(9999,Number.isInteger(input.priority)?input.priority!:100))});
  if(error)return failure('Unable to save API key',503);
@@ -53,7 +53,15 @@ export async function PATCH(req:NextRequest){
  if(typeof input.enabled==='boolean')changes.enabled=input.enabled;
  if(Number.isInteger(input.priority)&&input.priority!>=1&&input.priority!<=9999)changes.priority=input.priority;
  if(typeof input.label==='string'&&input.label.trim().length>=1&&input.label.trim().length<=80)changes.label=input.label.trim();
- if(typeof input.model==='string'){const model=input.model.trim();if(model.length<2||model.length>100||!/^[a-zA-Z0-9._:-]+$/.test(model))return failure('Invalid model ID');changes.model=model;}
+ if(typeof input.model==='string'){
+  const model=input.model.trim();if(model.length<2||model.length>100||!/^[a-zA-Z0-9._:-]+$/.test(model))return failure('Invalid model ID');
+  const {data:key,error:ke}=await ctx.database.from('support_ai_api_keys').select('id,provider,key_ciphertext').eq('id',input.id).eq('business_id',ctx.businessId).maybeSingle();
+  if(ke)return failure('Unable to load API key',503);
+  if(!key||!['gemini','openai','anthropic'].includes(key.provider))return failure('API key not found',404);
+  try{const available=await discoverAiModels(key.provider as AiProvider,decryptChannelCredential(key.key_ciphertext,key.id),1000);if(!available.models.includes(model))return failure('Selected model is not available for this API key. Discover models again.',400);}
+  catch{return failure('Unable to verify model access for this API key.',503);}
+  changes.model=model;
+ }
  if(!Object.keys(changes).length)return failure('No valid changes');
  const {error}=await ctx.database.from('support_ai_api_keys').update(changes).eq('id',input.id).eq('business_id',ctx.businessId);
  if(error)return failure('Update failed',503);
