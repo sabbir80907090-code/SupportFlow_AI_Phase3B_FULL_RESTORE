@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
 import {FormDialog} from '@/components/form-dialog';
-import {ShieldCheck,UserMinus,MoreHorizontal,Users,Mail,Eye,EyeOff} from 'lucide-react';
+import {ShieldCheck,UserMinus,MoreHorizontal,Users,Mail,Eye,EyeOff,ChevronDown,LockKeyhole} from 'lucide-react';
 
 type Invitation={id:string;email:string;status:string;created_at:string;expires_at:string};
 type Member={user_id:string;role:string;email?:string|null};
@@ -12,7 +12,7 @@ const button='rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white dis
 export function TeamInvitations({businessId,role}:{businessId:string;role:string}){
  const [email,setEmail]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [invitations,setInvitations]=useState<Invitation[]>([]),[members,setMembers]=useState<Member[]>([]);
- const [loading,setLoading]=useState(true);
+ const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
  const [removing,setRemoving]=useState<Member|null>(null),[password,setPassword]=useState(''),[showPassword,setShowPassword]=useState(false);
  const pendingInvitations=invitations.filter(i=>i.status==='pending'&&Date.parse(i.expires_at)>Date.now());
  const reserved=pendingInvitations.length;
@@ -29,9 +29,9 @@ export function TeamInvitations({businessId,role}:{businessId:string;role:string
   return result;
  },[businessId]);
  const refresh=useCallback(async(background=false)=>{
-  if(!background)setLoading(true);
-  try{const result=await request('GET');setInvitations(result.invitations);setMembers(result.members);setError('');}
-  catch(e){setError(e instanceof Error?e.message:'Could not load team')}
+  if(!background){setLoading(true);setLoadError('');}
+  try{const result=await request('GET');setInvitations(result.invitations);setMembers(result.members);setLoadError('');}
+  catch(e){setLoadError(e instanceof Error?e.message:'Could not load team')}
   finally{if(!background)setLoading(false)}
  },[request]);
  useEffect(()=>{if(role==='owner'||role==='admin')void refresh()},[role,refresh]);
@@ -42,9 +42,9 @@ export function TeamInvitations({businessId,role}:{businessId:string;role:string
   },15000);
   return ()=>window.clearInterval(timer);
  },[role,reserved,busy,removing,refresh]);
- if(role!=='owner'&&role!=='admin')return <section className="rounded-2xl border border-line bg-panel p-4 sm:p-5"><h4 className="font-bold">Team members</h4><p className="mt-2 text-sm text-subtle">Team management is available to the workspace Owner and Admin.</p></section>;
+ if(role!=='owner'&&role!=='admin')return <div className="settings-locked-row"><span className="settings-category-icon"><Users size={20} aria-hidden="true"/></span><div className="min-w-0 flex-1"><p className="font-semibold">Team members</p><p className="text-xs text-subtle">Owner or admin access required</p></div><LockKeyhole size={17} className="shrink-0 text-subtle" aria-hidden="true"/></div>;
  async function invite(e:React.FormEvent){
-  e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');
+  e.preventDefault();if(busy||loading||loadError||role!=='owner'||seatsUsed>=5)return;setBusy(true);setError('');setNotice('');
   try{
    await request('POST',{businessId,email:email.trim()});
    setEmail('');setNotice('Invitation sent. Access starts only after email verification and acceptance.');
@@ -72,28 +72,31 @@ export function TeamInvitations({businessId,role}:{businessId:string;role:string
   }catch(e){setError(e instanceof Error?e.message:'Could not remove member')}
   finally{setBusy(false)}
  }
- return <section className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
-  <div className="flex items-start gap-3"><span className="rounded-xl bg-brand/10 p-2 text-brand"><Users size={22}/></span><div><h4 className="text-lg font-bold">Team members</h4><p className="mt-1 text-sm text-subtle">Manage your workspace team. Each business has its own private members.</p></div></div>
-  {!loading&&<div role="status" className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line bg-canvas p-3 text-center"><div><p className="text-lg font-bold">{seatsUsed}/5</p><p className="text-xs text-subtle">Seats used</p></div><div><p className="text-lg font-bold">{Math.max(0,5-seatsUsed)}</p><p className="text-xs text-subtle">Available</p></div><div><p className="text-lg font-bold">{reserved}</p><p className="text-xs text-subtle">Pending</p></div></div>}
-  {role==='owner'&&<form onSubmit={invite} className="mt-4 flex flex-col gap-2 sm:flex-row">
-   <label className="min-w-0 flex-1 text-sm">Moderator email
+ return <details className="settings-disclosure">
+  <summary className="settings-disclosure-summary"><span className="settings-category-icon"><Users size={20} aria-hidden="true"/></span><span className="min-w-0 flex-1"><span className="block font-semibold">Team members</span><span className="block text-xs text-subtle">{loading?'Loading team…':loadError?'Could not load · open to retry':error?'View team and status':`${members.length} ${members.length===1?'member':'members'} · ${Math.max(0,5-seatsUsed)} seats available`}</span></span><ChevronDown size={19} className="settings-chevron" aria-hidden="true"/></summary>
+  <div className="settings-disclosure-body">
+  <p className="text-sm text-subtle">Invite and manage people in this workspace only.</p>
+  {!loading&&!loadError&&<div role="status" className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line bg-canvas p-3 text-center"><div><p className="text-lg font-bold">{seatsUsed}/5</p><p className="text-xs text-subtle">Seats used</p></div><div><p className="text-lg font-bold">{Math.max(0,5-seatsUsed)}</p><p className="text-xs text-subtle">Available</p></div><div><p className="text-lg font-bold">{reserved}</p><p className="text-xs text-subtle">Pending</p></div></div>}
+  {role==='owner'&&<form onSubmit={invite} className="mt-4 flex flex-col gap-2 min-[600px]:flex-row">
+   <label className="min-w-0 flex-1 text-sm">Invite a moderator
     <input className={field+' mt-1'} type="email" required maxLength={254} autoComplete="email" placeholder="moderator@example.com" value={email} disabled={busy} onChange={e=>setEmail(e.target.value)}/>
    </label>
-   <button className={button+' sm:self-end'} disabled={busy||loading||seatsUsed>=5||!email.trim()}>{busy?'Please wait…':'Send invitation'}</button>
+   <button className={button+' min-[600px]:self-end'} disabled={busy||loading||!!loadError||seatsUsed>=5||!email.trim()}>{busy?'Please wait…':'Invite'}</button>
   </form>}
+  {loadError&&<div role="alert" className="mt-3 text-sm text-rose-500">{loadError} <button type="button" disabled={busy||loading} onClick={()=>void refresh()} className="ml-1 min-h-11 font-semibold underline">Retry</button></div>}
   {notice&&<p role="status" className="mt-3 text-sm text-emerald-600">{notice}</p>}
   {error&&<p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
-  <div className="mt-6 space-y-3"><div className="flex items-center justify-between gap-2"><h5 className="font-semibold">Current team ({members.length})</h5><span className="text-xs text-subtle">Owner · Admin · Agent</span></div>
-   {loading?<p className="text-sm text-subtle">Loading team…</p>:members.map(m=><div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3 sm:p-4" key={m.user_id}>
-    <div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">{m.role==='owner'?<ShieldCheck size={20}/>:<Users size={19}/>}</span><div className="min-w-0">{role==='owner'&&<p className="break-all text-sm font-semibold">{m.email||'Email unavailable'}</p>}<p className="text-sm">{m.role==='owner'?'Workspace Owner':m.role==='admin'?'Administrator':'Support Agent'}</p><p className="break-all text-xs text-subtle">Member ID: {m.user_id}</p></div></div>
-    {role==='owner'&&['admin','agent'].includes(m.role)&&<details className="relative"><summary aria-label={'Actions for member '+m.user_id} className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-xl border border-line"><MoreHorizontal size={20}/></summary><button type="button" disabled={busy} onClick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');setRemoving(m);setPassword('');setError('');setShowPassword(false)}} className="absolute right-0 z-10 flex min-h-11 w-max items-center gap-2 rounded-xl bg-panel border border-rose-500/40 px-3 text-sm font-semibold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"><UserMinus size={16}/>Delete member</button></details>}
+  <div className="mt-6 space-y-3"><div className="flex items-center justify-between gap-2"><h5 className="font-semibold">Current team{!loading&&!loadError?` (${members.length})`:''}</h5><span className="text-xs text-subtle">Workspace roles</span></div>
+   {loading?<p className="text-sm text-subtle">Loading team…</p>:loadError?null:members.map(m=><div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3 sm:p-4" key={m.user_id}>
+    <div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">{m.role==='owner'?<ShieldCheck size={20}/>:<Users size={19}/>}</span><div className="min-w-0">{role==='owner'&&<p className="break-all text-sm font-semibold">{m.email||'Email unavailable'}</p>}<p className="text-sm">{m.role==='owner'?'Workspace Owner':m.role==='admin'?'Administrator':'Support Agent'}</p> {role==='owner'?<details className="mt-1 text-xs text-subtle"><summary className="cursor-pointer">Member details</summary><p className="mt-1 break-all">ID: {m.user_id}</p></details>:<p className="break-all text-xs text-subtle">Member ID: {m.user_id}</p>}</div></div>
+    {role==='owner'&&['admin','agent'].includes(m.role)&&<details className="relative"><summary aria-label={'Actions for member '+m.user_id} className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-xl border border-line"><MoreHorizontal size={20}/></summary><button type="button" disabled={busy} onClick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');setRemoving(m);setPassword('');setError('');setShowPassword(false)}} className="absolute right-0 z-10 flex min-h-11 w-max items-center gap-2 rounded-xl bg-panel border border-rose-500/40 px-3 text-sm font-semibold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"><UserMinus size={16}/>Remove access</button></details>}
     {m.role==='owner'&&<span className="text-xs text-subtle">Protected</span>}
    </div>)}
    {role==='owner'&&<p className="text-xs text-subtle">Enter your owner password to remove a member from this workspace.</p>}
   </div>
   {role==='owner'&&<div className="mt-5 space-y-2"><h5 className="flex items-center gap-2 font-semibold"><Mail size={17}/>Invitations</h5>
-   {!loading&&!reserved&&<p className="text-sm text-subtle">No pending invitations.</p>}
-   {pendingInvitations.map(i=><div key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm">
+   {!loading&&!loadError&&!reserved&&<p className="text-sm text-subtle">No pending invitations.</p>}
+   {!loadError&&pendingInvitations.map(i=><div key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm">
     <div className="min-w-0"><p className="break-all font-medium">{i.email}</p><p className="text-xs text-subtle">Pending · {new Date(i.created_at).toLocaleDateString()}</p></div>
     <button type="button" disabled={busy} className="rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50" onClick={()=>void revoke(i.id)}>Cancel</button>
    </div>)}
@@ -101,6 +104,7 @@ export function TeamInvitations({businessId,role}:{businessId:string;role:string
   <FormDialog open={!!removing} title="Delete team member?" description="This action removes access to this workspace only." onClose={closeRemove} busy={busy}>
    <form onSubmit={removeMember} className="space-y-4"><p className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-sm">This member will lose access to the selected workspace.</p><div className="break-all text-sm"><p>{removing?.email||'Email unavailable'}</p><p className="text-subtle">Member ID: {removing?.user_id}</p></div><label className="block text-sm font-semibold">Confirm your owner password<div className="relative mt-2"><input type={showPassword?'text':'password'} autoComplete="current-password" required minLength={1} maxLength={1024} value={password} onChange={e=>setPassword(e.target.value)} className={field+' pr-14'} placeholder="Enter your password"/><button type="button" aria-label={showPassword?'Hide password':'Show password'} onClick={()=>setShowPassword(v=>!v)} className="absolute inset-y-0 right-1 flex w-11 items-center justify-center text-subtle">{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>{error&&<p role="alert" className="text-sm text-rose-500">{error}</p>}<div className="flex gap-2"><button type="button" disabled={busy} onClick={closeRemove} className="min-h-11 flex-1 rounded-xl border border-line px-4 text-sm">Cancel</button><button type="submit" disabled={busy||!password} className="min-h-11 flex-1 rounded-xl bg-rose-600 px-4 text-sm font-semibold text-white disabled:opacity-50">{busy?'Verifying…':'Delete member'}</button></div></form>
   </FormDialog>
- </section>;
+  </div>
+ </details>;
 }
 

@@ -338,3 +338,26 @@ button:disabled {cursor:not-allowed;opacity:.55}
  .inbox-root{height:max(420px,calc(100dvh - 110px));flex:none}
 }
 @media(prefers-reduced-motion:reduce){.inbox-root *{scroll-behavior:auto!important;transition:none!important}}
+
+/* Settings category controls: compact, native keyboard-accessible disclosure. */
+.settings-disclosure,
+.settings-locked-row {
+  @apply rounded-2xl border border-line bg-panel;
+}
+.settings-disclosure-summary,
+.settings-locked-row {
+  @apply flex min-h-[76px] items-center gap-3 px-4 py-3 sm:px-5;
+}
+.settings-disclosure-summary {
+  @apply cursor-pointer list-none rounded-2xl outline-none transition-colors hover:bg-canvas/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand;
+}
+.settings-disclosure-summary::-webkit-details-marker { display: none; }
+.settings-category-icon {
+  @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand;
+}
+.settings-chevron {
+  @apply shrink-0 text-subtle transition-transform motion-reduce:transition-none;
+}
+.settings-disclosure[open] > .settings-disclosure-summary .settings-chevron { transform: rotate(180deg); }
+.settings-disclosure[open] > .settings-disclosure-summary { @apply rounded-b-none border-b border-line; }
+.settings-disclosure-body { @apply min-w-0 p-4 sm:p-5; }
