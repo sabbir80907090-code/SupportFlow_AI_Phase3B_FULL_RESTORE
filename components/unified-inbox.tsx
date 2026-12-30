@@ -1,12 +1,14 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
+import {INBOX_MEDIA_ACCEPT,INBOX_MEDIA_BUCKET,INBOX_MEDIA_CAPTION_LIMIT,cleanMediaName,inboxMediaPath,inspectInboxMedia,isDuplicateMediaUpload,type InboxMediaFormat} from '@/lib/inbox-media';
 import {needsReply,needsAttention,waitMinutes,sortByPriority,matchesInboxQueue,type InboxQueue} from '@/lib/inbox-priority';
-import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound,Copy} from 'lucide-react';
+import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound,Copy,Paperclip,Image as ImageIcon,Video} from 'lucide-react';
 
 type Conversation={id:string;channel:string;sender_id:string;display_name:string;ai_paused:boolean;last_message_at:string|null;last_inbound_at:string|null;last_outbound_at:string|null;assigned_to:string|null};
 type Message={id:string;direction:string;text:string;kind:string;created_at:string;event_id:string;deleted_at:string|null;telegram_delivery:{bot:string;chat:string;message:string}|null};
-type ReplyDraft={text:string;requestId:string};
+type MediaDraft={file:File;format:InboxMediaFormat;requestId:string};
+type ReplyDraft={text:string;requestId:string;attachment?:MediaDraft};
 type Queued={id:string;text:string;status:string};
 type MessagePreview={text:string;direction:string};
 const compactText=(text:string)=>text.replace(/\s+/g,' ').trim();
@@ -39,8 +41,10 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
  const [deliveryReviewError,setDeliveryReviewError]=useState(false);
  useEffect(()=>{let live=true;getSupabase()?.auth.getUser().then(({data})=>{if(live)setUserId(data.user?.id??'')});return()=>{live=false}},[businessId]);
  const [drafts,setDrafts]=useState<Record<string,ReplyDraft>>({});
- function editDraft(id:string,text:string,reset=false){setDrafts(old=>({...old,[id]:{text,requestId:!reset&&old[id]?.requestId?old[id].requestId:crypto.randomUUID()}}));}
- useEffect(()=>{onDraftChange?.(Object.values(drafts).some(d=>d.text.trim().length>0))},[drafts,onDraftChange]);
+ const [mediaSending,setMediaSending]=useState<string|null>(null);
+ function editDraft(id:string,text:string,reset=false){setDrafts(old=>({...old,[id]:{text,requestId:!reset&&old[id]?.requestId?old[id].requestId:crypto.randomUUID(),attachment:reset?undefined:old[id]?.attachment}}));}
+ function editAttachment(id:string,attachment?:MediaDraft){setDrafts(old=>({...old,[id]:{text:old[id]?.text??'',requestId:old[id]?.requestId??crypto.randomUUID(),attachment}}));}
+ useEffect(()=>{onDraftChange?.(Object.values(drafts).some(d=>d.text.trim().length>0||!!d.attachment))},[drafts,onDraftChange]);
  useEffect(()=>()=>onDraftChange?.(false),[onDraftChange]);
  const [search,setSearch]=useState('');
  const [filtersOpen,setFiltersOpen]=useState(false);
@@ -160,12 +164,12 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
      <div className="inbox-list-caption"><span role="status">{loading?'Loading…':`${filtered.length} ${filtered.length===1?'conversation':'conversations'}`}{channel!=='all'?` · ${channelName(channel)}`:''}</span>{hasFilters?<button type="button" className="inbox-reset" onClick={clearFilters}>Clear filters</button>:<span>{conversations.length===100?'Latest 100 · ':''}{priorityReady?'Needs reply first':'Most recent first'}</span>}</div>
     </div>
     <div className="inbox-list-scroll">
-     {filtered.map(c=><button type="button" key={c.id} ref={el=>{rowRefs.current[c.id]=el;}} aria-current={selected===c.id?true:undefined} onClick={()=>{setSelected(c.id);setFiltersOpen(false)}} className="inbox-conversation-row">
+     {filtered.map(c=><button type="button" key={c.id} ref={el=>{rowRefs.current[c.id]=el;}} disabled={!!mediaSending&&mediaSending!==c.id} aria-current={selected===c.id?true:undefined} onClick={()=>{setSelected(c.id);setFiltersOpen(false)}} className="inbox-conversation-row">
       <span className="inbox-avatar">{initials(c.display_name)}<span className={`inbox-channel-mark channel-${channelClass(c.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span>
       <span className="inbox-row-main">
        <span className="inbox-row-line"><span className="inbox-customer-name">{c.display_name||'Unnamed customer'}</span>{c.last_message_at&&<time title={new Date(c.last_message_at).toLocaleString()} dateTime={c.last_message_at} className="inbox-row-time">{listTime(c.last_message_at)}</time>}</span>
        <span className="inbox-row-preview block truncate text-sm leading-snug text-subtle">
-        {drafts[c.id]?.text.trim()?<><span className="font-semibold text-brand">Draft: </span>{compactText(drafts[c.id].text)}</>:previews[c.id]?<>{previews[c.id].direction==='outbound'&&<span className="font-medium">Latest reply: </span>}{compactText(previews[c.id].text)}</>:<span className="text-xs">{c.last_message_at?'Open chat to view messages':'No messages yet'}</span>}
+        {drafts[c.id]?.text.trim()||drafts[c.id]?.attachment?<><span className="font-semibold text-brand">Draft: </span>{drafts[c.id].attachment?'📎 '+cleanMediaName(drafts[c.id].attachment!.file.name)+(drafts[c.id].text.trim()?' · ':''):''}{compactText(drafts[c.id].text)}</>:previews[c.id]?<>{previews[c.id].direction==='outbound'&&<span className="font-medium">Latest reply: </span>}{compactText(previews[c.id].text)}</>:<span className="text-xs">{c.last_message_at?'Open chat to view messages':'No messages yet'}</span>}
        </span>
        <span className="inbox-row-line"><span className="inbox-channel-label" title={c.ai_paused?'AI paused for this chat':'AI is not paused for this chat'}>{channelName(c.channel)} · {c.ai_paused?'AI paused':'AI not paused'}</span>{needsReply(c)&&<span className={`inbox-waiting ${needsAttention(c,now)?'is-urgent':''}`}>Needs reply</span>}</span>
        {(c.assigned_to||needsReply(c))&&<span className="inbox-row-tags">{c.assigned_to&&<span>{c.assigned_to===userId?'Assigned to you':'Assigned to teammate'}</span>}{needsReply(c)&&<span>Waiting {waitingTime(waitMinutes(c,now))}</span>}</span>}
@@ -180,18 +184,22 @@ export function UnifiedInbox({businessId,role,onDraftChange}:{businessId:string;
      {loading&&!filtered.length&&<p className="p-5 text-center text-sm text-subtle">Loading conversations…</p>}
     </div>
    </aside>
-   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={backToList}/>:<div className="inbox-empty-thread"><span className="inbox-empty-icon"><MessageCircle size={32}/></span><p className="text-lg font-bold text-ink">Select a conversation</p><p className="max-w-xs text-sm leading-relaxed">Choose a customer from the list to read and reply to their messages.</p></div>}
+   {active?<Thread key={active.id} conversation={active} businessId={businessId} tick={tick} role={role} userId={userId} priorityReady={priorityReady} draft={drafts[active.id]?.text??''} requestId={drafts[active.id]?.requestId} attachment={drafts[active.id]?.attachment} editAttachment={file=>editAttachment(active.id,file)} onMediaSending={sending=>setMediaSending(sending?active.id:null)} editDraft={(text,reset)=>editDraft(active.id,text,reset)} refresh={()=>setTick(n=>n+1)} back={backToList}/>:<div className="inbox-empty-thread"><span className="inbox-empty-icon"><MessageCircle size={32}/></span><p className="text-lg font-bold text-ink">Select a conversation</p><p className="max-w-xs text-sm leading-relaxed">Choose a customer from the list to read and reply to their messages.</p></div>}
   </div>
  </div>
 }
-function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,back,draft,requestId,editDraft}:{conversation:Conversation;businessId:string;tick:number;role:'owner'|'admin'|'agent';userId:string;priorityReady:boolean;draft:string;requestId:string|undefined;editDraft:(text:string,reset?:boolean)=>void;refresh:()=>void;back:()=>void}){
+function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,back,draft,requestId,attachment,editAttachment,onMediaSending,editDraft}:{conversation:Conversation;businessId:string;tick:number;role:'owner'|'admin'|'agent';userId:string;priorityReady:boolean;draft:string;requestId:string|undefined;attachment?:MediaDraft;editAttachment:(attachment?:MediaDraft)=>void;onMediaSending:(sending:boolean)=>void;editDraft:(text:string,reset?:boolean)=>void;refresh:()=>void;back:()=>void}){
  const [messages,setMessages]=useState<Message[]>([]),[queued,setQueued]=useState<Queued[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[newMessages,setNewMessages]=useState(false);
  const composerRef=useRef<HTMLTextAreaElement|null>(null);
  const messageScrollRef=useRef<HTMLDivElement|null>(null);
  const olderAnchor=useRef<{height:number;top:number}|null>(null);
  const threadHeading=useRef<HTMLHeadingElement|null>(null);
  const [notice,setNotice]=useState('');
- const [sending,setSending]=useState(false);
+ const [sending,setSending]=useState(false),[uploading,setUploading]=useState(false),[checkingFile,setCheckingFile]=useState(false);
+ const [mediaAvailable,setMediaAvailable]=useState(false);
+ const [attachmentPreview,setAttachmentPreview]=useState('');
+ const fileInput=useRef<HTMLInputElement|null>(null);
+ useEffect(()=>{if(!attachment||attachment.format.kind!=='photo'){setAttachmentPreview('');return;}const url=URL.createObjectURL(attachment.file);setAttachmentPreview(url);return()=>URL.revokeObjectURL(url);},[attachment]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
  useEffect(()=>{threadHeading.current?.focus({preventScroll:true});},[]);
  const nearBottom=useRef(true),firstLoad=useRef(true),locked=useRef(false);
@@ -237,15 +245,63 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
  useEffect(()=>{if(loading)return;if(firstLoad.current||nearBottom.current){scrollToLatest(!firstLoad.current);firstLoad.current=false;}else setNewMessages(true);},[latestMessage,latestQueued,loading]);
  const assignedElsewhere=!!conversation.assigned_to&&conversation.assigned_to!==userId;
  const canReply=!!userId&&!assignedElsewhere;
+ useEffect(()=>{
+  let live=true;const db=getSupabase();
+  if(!db||!canReply||conversation.channel!=='telegram'){setMediaAvailable(false);return;}
+  db.rpc('support_inbox_media_available',{p_conversation_id:conversation.id}).then(({data,error})=>{if(live)setMediaAvailable(!error&&data===true);});
+  return()=>{live=false;};
+ },[businessId,conversation.id,conversation.channel,canReply,tick]);
+ const captionLimit=attachment?INBOX_MEDIA_CAPTION_LIMIT:conversation.channel==='messenger'?2000:4096;
+ const canSend=canReply&&!busy&&!checkingFile&&draft.length<=captionLimit&&(attachment?mediaAvailable:!!draft.trim());
+ async function chooseAttachment(file:File){
+  if(!mediaAvailable||!canReply||busy||checkingFile)return;
+  setCheckingFile(true);setError('');setNotice('');
+  try{
+   const format=await inspectInboxMedia(file);
+   editAttachment({file,format,requestId:crypto.randomUUID()});
+  }catch(e){setError(e instanceof Error?e.message:'Could not open this file.');}
+  finally{setCheckingFile(false);}
+ }
  useEffect(()=>{const el=composerRef.current;if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,128)+'px';}},[draft,canReply]);
  const visibleMessages=messages.filter(m=>!m.deleted_at);
  const handleLabel=priorityReady?(assignedElsewhere?(role==='agent'?'Assigned to teammate':'Take over chat'):conversation.ai_paused&&conversation.assigned_to===userId?'Resume AI':'Take chat'):(conversation.ai_paused?'Resume AI':'Pause AI');
  const isResuming=handleLabel==='Resume AI';
- async function send(e:React.FormEvent){e.preventDefault();const db=getSupabase();if(!db||locked.current||!canReply||!draft.trim()||!requestId)return;locked.current=true;setBusy(true);setSending(true);setNotice('');setError('');try{const {error}=await db.rpc('queue_support_reply',{p_conversation_id:conversation.id,p_text:draft.trim(),p_request_id:requestId});if(error)throw error;editDraft('',true);setNotice('Reply queued for delivery.');nearBottom.current=true;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false);setSending(false)}}
+ async function send(e:React.FormEvent){
+  e.preventDefault();const db=getSupabase();if(!db||locked.current||!canSend||!requestId)return;
+  locked.current=true;setBusy(true);setSending(true);setNotice('');setError('');
+  if(attachment)onMediaSending(true);
+  try{
+   if(attachment){
+    const path=inboxMediaPath(businessId,conversation.id,userId,attachment.requestId,attachment.format.extension);
+    // Rechecking the exact queued request prevents a retry after a lost response
+    // from uploading a second copy or sending another provider message.
+    const {data:existing,error:lookupError}=await db.from('support_outbox').select('id')
+     .eq('business_id',businessId).eq('conversation_id',conversation.id).eq('request_id',attachment.requestId).maybeSingle();
+    if(lookupError)throw Error('Could not check the attachment queue. Try again.');
+    if(!existing){
+     setUploading(true);
+     const uploadBody=attachment.file.type===attachment.format.mime?attachment.file:new Blob([attachment.file],{type:attachment.format.mime});
+     const upload=await db.storage.from(INBOX_MEDIA_BUCKET).upload(path,uploadBody,{contentType:attachment.format.mime,upsert:false});
+     if(upload.error&&!isDuplicateMediaUpload(upload.error))throw Error('Upload failed. Try again. If storage is full, wait for earlier attachments to clear.');
+     setUploading(false);
+     const {error}=await db.rpc('queue_support_media_reply',{p_conversation_id:conversation.id,p_caption:draft.trim(),
+      p_request_id:attachment.requestId,p_filename:cleanMediaName(attachment.file.name),p_mime:attachment.format.mime});
+     if(error)throw Error(error.message||'Could not queue attachment. Try again.');
+    }
+    setNotice('Attachment queued for delivery.');
+   }else{
+    const {error}=await db.rpc('queue_support_reply',{p_conversation_id:conversation.id,p_text:draft.trim(),p_request_id:requestId});
+    if(error)throw error;
+    setNotice('Reply queued for delivery.');
+   }
+   editDraft('',true);nearBottom.current=true;refresh();
+  }catch(e){setError(e instanceof Error?e.message:typeof e==='object'&&e&&'message' in e?String(e.message):'Could not queue reply. Try again.')}
+  finally{locked.current=false;setBusy(false);setSending(false);setUploading(false);if(attachment)onMediaSending(false);}
+ }
  async function pause(){const db=getSupabase();if(!db||locked.current||!userId||(assignedElsewhere&&role==='agent'))return;locked.current=true;setBusy(true);setError('');try{const {error}=await db.rpc('set_support_pause',{p_conversation_id:conversation.id,p_paused:priorityReady?(assignedElsewhere||!conversation.assigned_to?true:!conversation.ai_paused):!conversation.ai_paused});if(error)throw error;refresh()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{locked.current=false;setBusy(false)}}
  return <section className="inbox-thread" aria-label="Conversation">
   <header className="inbox-thread-header">
-   <div className="inbox-thread-person"><button type="button" aria-label="Back to conversations" onClick={back} className="inbox-icon-button inbox-back"><ChevronLeft size={22}/></button><span className="inbox-avatar">{initials(conversation.display_name)}<span className={`inbox-channel-mark channel-${channelClass(conversation.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span><div className="min-w-0"><h3 ref={threadHeading} tabIndex={-1} className="truncate text-base font-bold text-ink focus:outline-none">{conversation.display_name||'Unnamed customer'}</h3><div className="inbox-thread-subline"><span>{channelName(conversation.channel)}</span><span className={`inbox-mode-badge ${conversation.ai_paused?'is-human':''}`}>{conversation.ai_paused?<UserRound size={12}/>:<Bot size={12}/>} {conversation.ai_paused?'AI paused':'AI not paused'}</span></div></div></div>
+   <div className="inbox-thread-person"><button type="button" aria-label="Back to conversations" disabled={busy} onClick={back} className="inbox-icon-button inbox-back"><ChevronLeft size={22}/></button><span className="inbox-avatar">{initials(conversation.display_name)}<span className={`inbox-channel-mark channel-${channelClass(conversation.channel)}`} aria-hidden="true"><MessageCircle size={11}/></span></span><div className="min-w-0"><h3 ref={threadHeading} tabIndex={-1} className="truncate text-base font-bold text-ink focus:outline-none">{conversation.display_name||'Unnamed customer'}</h3><div className="inbox-thread-subline"><span>{channelName(conversation.channel)}</span><span className={`inbox-mode-badge ${conversation.ai_paused?'is-human':''}`}>{conversation.ai_paused?<UserRound size={12}/>:<Bot size={12}/>} {conversation.ai_paused?'AI paused':'AI not paused'}</span></div></div></div>
    <button type="button" disabled={busy||!userId||(assignedElsewhere&&role==='agent')} onClick={pause} className={`inbox-handoff ${isResuming?'is-resume':''}`}>{isResuming?<Play size={15}/>:<Pause size={15}/>} {handleLabel}</button>
   </header>
   {conversation.assigned_to&&<p className="inbox-assignment">{conversation.assigned_to===userId?'You are handling this chat.':'A teammate is handling this chat.'} {assignedElsewhere&&role==='agent'?'Ask an Owner or Admin to transfer it.':''}</p>}
@@ -276,8 +332,20 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
   <div className="inbox-composer">
    <p role="status" aria-live="polite" className={notice?'mb-1.5 px-1 text-xs font-medium text-emerald-600 dark:text-emerald-400':'sr-only'}>{notice}</p>
    {!canReply?<p className="inbox-composer-note">{assignedElsewhere?'A teammate is handling this chat. '+(role==='agent'?'Ask an admin to transfer it.':'Take over chat to reply.'):'Verifying your access…'}</p>:(!conversation.ai_paused||!conversation.assigned_to)&&<p className="inbox-composer-note"><Bot size={14} className="shrink-0"/>{conversation.ai_paused?'Sending a reply assigns this chat to you.':'Sending a manual reply takes the chat and pauses AI.'}</p>}
-   <form onSubmit={send} className="inbox-composer-form"><textarea ref={composerRef} aria-label="Reply" required maxLength={conversation.channel==='messenger'?2000:4096} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?'Write a reply…':'Reply unavailable'} className="inbox-composer-input"/><button type="submit" aria-label={sending?'Queueing reply':'Send reply'} disabled={busy||!canReply||!draft.trim()} className="inbox-send-button !flex !w-auto min-w-11 gap-1.5 px-3 font-semibold"><Send size={17}/><span className="hidden text-xs min-[360px]:inline">{sending?'Queueing…':'Send'}</span></button></form>
-   <div className="inbox-composer-footer"><span>{draft.trim()?'Draft kept for this Inbox session':<span className="hidden md:inline">Ctrl/⌘ + Enter to send</span>}</span>{draft.length>0&&<span>{draft.length}/{conversation.channel==='messenger'?2000:4096}</span>}</div>
+   {attachment&&<div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-line bg-canvas p-2">
+    <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-panel text-brand">{attachment.format.kind==='photo'?(attachmentPreview?<img src={attachmentPreview} alt="Selected photo" className="h-full w-full object-cover"/>:<ImageIcon size={23}/>):<Video size={23}/>}</span>
+    <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-ink">{cleanMediaName(attachment.file.name)}</p><p className="mt-0.5 text-xs text-subtle">{attachment.format.kind==='photo'?'Photo':'Video'} · {(attachment.file.size/1048576).toFixed(2)} MB</p></div>
+    <button type="button" aria-label="Remove attachment" title="Remove attachment" disabled={busy} onClick={()=>{editAttachment(undefined);setError('')}} className="inbox-icon-button"><X size={19}/></button>
+   </div>}
+   {attachment&&draft.length>captionLimit&&<p role="status" className="mb-2 text-xs text-rose-500">Shorten the caption to 1,024 characters, or remove the attachment.</p>}
+   <input ref={fileInput} type="file" accept={INBOX_MEDIA_ACCEPT} className="hidden" aria-label="Choose photo or video" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void chooseAttachment(file);}}/>
+   <form onSubmit={send} className="inbox-composer-form">
+    <button type="button" aria-label="Attach photo or video" title={conversation.channel!=='telegram'?'Photo/video attachments: Telegram only':mediaAvailable?'Attach JPG, PNG or MP4':'Attachments unavailable for this chat'} disabled={!mediaAvailable||busy||checkingFile||!!attachment} onClick={()=>fileInput.current?.click()} className="inbox-icon-button !min-w-11 disabled:opacity-40"><Paperclip size={20}/></button>
+    <textarea ref={composerRef} aria-label="Reply" required={!attachment} maxLength={captionLimit} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?(attachment?'Add a caption (optional)…':'Write a reply…'):'Reply unavailable'} className="inbox-composer-input"/>
+    <button type="submit" aria-label={uploading?'Uploading attachment':sending?'Queueing reply':attachment?'Send attachment':'Send reply'} disabled={!canSend} className="inbox-send-button !flex !w-auto min-w-11 gap-1.5 px-3 font-semibold"><Send size={17}/><span className="hidden text-xs min-[360px]:inline">{uploading?'Uploading…':sending?'Queueing…':'Send'}</span></button>
+   </form>
+   <div className="inbox-composer-footer"><span>{uploading?'Uploading attachment…':checkingFile?'Checking file…':draft.trim()||attachment?'Draft kept for this Inbox session':<span className="hidden md:inline">Ctrl/⌘ + Enter to send</span>}</span>{(draft.length>0||attachment)&&<span>{draft.length}/{captionLimit}</span>}</div>
+   <p className="px-1 pt-0.5 text-[11px] text-subtle">{mediaAvailable?'Telegram only · JPG/PNG ≤5 MB · MP4 ≤20 MB':conversation.channel==='telegram'?'Attachments unavailable for this chat.':'Photo/video: Telegram only'}</p>
   </div>
  </section>
 }
