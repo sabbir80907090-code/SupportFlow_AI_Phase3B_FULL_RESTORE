@@ -74,6 +74,37 @@ test('workspace counts, finite report and currency scope, full visible chat with
  assert.ok(!JSON.stringify(chat).includes('Foreign secret'));
  assert.ok(calls.every(c=>c.mode==='read'));
 });
+test('business overview is a verified workspace snapshot; report adds honest status percentages',async()=>{
+ const {ctx,db,calls}=setup();
+ db.business_products[0].is_active=true;db.business_products[0].stock_quantity=0;
+ const o=await previewBusiness(ctx,{task:'overview',language:'en'});
+ assert.equal(o.items.find(i=>i.label==='Total orders').value,'2');
+ assert.equal(o.items.find(i=>i.label==='Customers').value,'1');
+ assert.equal(o.items.find(i=>i.label==='Active products with zero stock').value,'1');
+ assert.equal(o.items.find(i=>i.label==='Inbox conversations').value,'1');
+ assert.ok(calls.every(c=>c.mode==='read'));
+ assert.doesNotMatch(JSON.stringify(o),/Foreign|999|USD/);
+ const report=await previewBusiness(ctx,{task:'report',language:'en'});
+ assert.equal(report.items.find(i=>i.label==='Confirmed share of orders').value,'50.0%');
+ assert.equal(report.items.find(i=>i.label==='Cancelled or rejected share').value,'0.0%');
+ assert.match(report.reply,/not payments|not revenue/i);
+});
+test('Bangladesh date report includes orders from local midnight, excludes neighboring days and other workspace',async()=>{
+ const {ctx,db}=setup();
+ db.orders=[
+  {id:uuid(20),business_id:A,order_number:'1',status:'confirmed',created_at:'2026-12-30T17:59:59.999Z',total_amount:100,currency:'BDT'},
+  {id:uuid(21),business_id:A,order_number:'2',status:'confirmed',created_at:'2026-12-30T18:00:00.000Z',total_amount:200,currency:'BDT'},
+  {id:uuid(22),business_id:A,order_number:'3',status:'pending',created_at:'2026-12-31T17:59:59.999Z',total_amount:300,currency:'BDT'},
+  {id:uuid(23),business_id:A,order_number:'4',status:'confirmed',created_at:'2026-12-31T18:00:00.000Z',total_amount:400,currency:'BDT'},
+  {id:uuid(24),business_id:B,order_number:'5',status:'confirmed',created_at:'2026-12-30T18:00:00.000Z',total_amount:999,currency:'USD'}
+ ];
+ const r=await previewBusiness(ctx,{task:'order-count',status:'all',from:'2026-12-31',to:'2026-12-31',dateTimezone:'Asia/Dhaka',language:'en'});
+ assert.equal(r.items.find(i=>i.label==='Verified order count').value,'2');
+ assert.match(r.reply,/Asia\/Dhaka/);
+ const report=await previewBusiness(ctx,{task:'report',from:'2026-12-31',to:'2026-12-31',dateTimezone:'Asia/Dhaka',language:'en'});
+ assert.equal(report.items.find(i=>i.label==='Confirmed order value · BDT').value,'200.00');
+ assert.ok(!JSON.stringify(report).includes('USD'));
+});
 test('manual order preview is read-only, approval inserts once, cross-scope/expiry/tamper rejected',async()=>{
  const {ctx,db,calls}=setup();
  const p=await previewBusiness(ctx,{task:'order-create',identifier:'01700000001',details:'Shoe x 1',amount:'100',currency:'BDT'});
@@ -277,6 +308,32 @@ test('POST checks real membership for every role and queues only a matching appr
   assert.equal(data.targets[0].id,uuid(9));
   approval={action:'approve',tokens:[data.targets[0].token]};
  }
+ assert.equal(queued.length,0);
+ // Real authenticated route must resolve smart reads locally, requery on a signed
+ // continuation and never send an outcome invented by the model.
+ const stamp=new Date().toISOString();
+ db.orders.push({id:uuid(71),business_id:A,order_number:'100071',status:'confirmed',created_at:stamp,currency:'BDT',total_amount:99});
+ db.orders.push({id:uuid(72),business_id:B,order_number:'200072',status:'confirmed',created_at:stamp,currency:'USD',total_amount:999});
+ const smart=await post({action:'preview',command:'how many orders today?'});
+ assert.equal(smart.status,200);const smartData=await smart.json();
+ assert.equal(smartData.kind,'business-read');assert.match(smartData.reply,/Asia\/Dhaka/);
+ assert.ok(typeof smartData.readContext==='string');
+ assert.equal(smartData.items.find(i=>i.label==='Verified order count').value,'1');
+ const follow=await post({action:'preview',command:'confirmed?',readContext:smartData.readContext});
+ assert.equal(follow.status,200);const followData=await follow.json();
+ assert.equal(followData.kind,'business-read');
+ assert.equal(followData.items.find(i=>i.label==='Verified order count').value,'1');
+ assert.match(followData.reply,/confirmed/);
+ const badContext=await post({action:'preview',command:'yesterday?',readContext:smartData.readContext+'x'});
+ assert.equal((await badContext.json()).kind,'clarify');
+ const noContext=await post({action:'preview',command:'yesterday?'});
+ assert.equal((await noContext.json()).kind,'clarify');
+ const namedSmart=await post({action:'preview',command:'how many orders today in other'});
+ assert.equal((await namedSmart.json()).kind,'clarify');
+ const hello=await post({action:'preview',command:'হ্যালো'});
+ assert.match((await hello.json()).reply,/BartaCare Copilot/);
+ const overview=await post({action:'preview',command:'business overview'});
+ assert.equal((await overview.json()).kind,'business-read');
  assert.equal(queued.length,0);
  assert.equal((await post(request,B)).status,403);
  assert.equal((await post(request,A,'bad')).status,403);

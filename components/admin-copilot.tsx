@@ -9,9 +9,12 @@ import {getSupabase} from '@/lib/supabase';
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
 type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
-type Preview={reply:string;targets:Target[];single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview';businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
-type Turn={role:'admin';text:string}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
-type Request={action:'preview';command:string;stockContext:boolean}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
+type Preview={reply:string;targets:Target[];readContext?:string;single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview';businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
+type Turn={role:'admin';text:string;own?:boolean;historical?:boolean}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
+type Thread={id:string;title:string;updated_at:string};
+type HistoryRow={id:number;own:boolean;prompt:string;reply:string;items:{label:string;value:string}[]};
+const historyTurns=(rows:HistoryRow[]):Turn[]=>rows.flatMap(row=>[{role:'admin',text:row.prompt,own:row.own,historical:true},{role:'assistant',preview:{reply:row.reply,targets:[],items:row.items}}] as Turn[]);
+type Request={action:'preview';command:string;stockContext:boolean;readContext?:string|null}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
 const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-sm font-semibold text-ink hover:border-brand hover:bg-canvas disabled:opacity-50';
 const primary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50';
 const field='w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-base text-ink outline-none focus:border-brand';
@@ -30,6 +33,11 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  const [identifier,setIdentifier]=useState(''),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[now,setNow]=useState(0);
  const [lastRequest,setLastRequest]=useState<{request:Request;label:string}|null>(null);
  const [approvalUncertain,setApprovalUncertain]=useState(false);
+ const [readContext,setReadContext]=useState<string|null>(null);
+ const [threadId,setThreadId]=useState<string|null>(null),[threads,setThreads]=useState<Thread[]>([]),[historyOpen,setHistoryOpen]=useState(false);
+ const [historyBusy,setHistoryBusy]=useState(true),[historyError,setHistoryError]=useState(''),[moreThreads,setMoreThreads]=useState(false);
+ const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
+ const skipScroll=useRef(false);
  const lock=useRef(false),dialog=useRef<HTMLDialogElement>(null),composer=useRef<HTMLTextAreaElement>(null),guidedInput=useRef<HTMLInputElement>(null),latest=useRef<HTMLDivElement>(null);
  const targets=preview?.targets??[];
  const eligible=targets.filter(t=>available(t,now)&&!results.some(r=>r.id===t.id));
@@ -43,6 +51,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   return ()=>window.clearInterval(timer);
  },[pending]);
  useEffect(()=>{
+  if(skipScroll.current){skipScroll.current=false;return;}
   if(turns.length)latest.current?.scrollIntoView({block:'nearest'});
  },[turns,busy]);
  useEffect(()=>{
@@ -54,7 +63,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   if(confirming&&!d.open)d.showModal();
   else if(!confirming&&d.open)d.close();
  },[confirming]);
- async function ask(payload:object){
+ async function askRaw(payload:object){
   const sb=getSupabase();if(!sb)throw Error('Workspace unavailable.');
   const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in again.');
   const res=await fetch('/api/copilot',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+session.access_token,'x-business-id':businessId},body:JSON.stringify(payload)});
@@ -62,10 +71,61 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   if(!res.ok||!data)throw Error(data?.error??'Request failed. Check Inbox before retrying.');
   return data;
  }
+ async function refreshThreads(offset=0){
+  const data=await askRaw({action:'history-list',offset});
+  setThreads(prev=>offset?[...prev,...data.threads.filter((t:Thread)=>!prev.some(p=>p.id===t.id))]:data.threads);
+  setMoreThreads(Boolean(data.more));return data.threads as Thread[];
+ }
+ function showHistory(data:{thread:Thread;turns:HistoryRow[];more:boolean;hasContext:boolean},older=false){
+  const rows=data.turns;
+  if(older)skipScroll.current=true;
+  setTurns(prev=>older?[...historyTurns(rows),...prev]:historyTurns(rows));
+  setMoreTurns(data.more);setOldest(rows.length?rows[0].id:null);
+  if(!older){setThreadId(data.thread.id);setRestoredContext(data.hasContext);}
+ }
+ useEffect(()=>{
+  let alive=true;lock.current=true;
+  (async()=>{try{
+   const data=await askRaw({action:'history-list',offset:0});
+   if(!alive)return;setThreads(data.threads);setMoreThreads(Boolean(data.more));
+   if(data.threads.length){
+    const thread=await askRaw({action:'history-open',threadId:data.threads[0].id});
+    if(alive)showHistory(thread);
+   }
+  }catch{if(alive)setHistoryError('History unavailable. New replies may not be saved.');}
+  finally{if(alive){lock.current=false;setHistoryBusy(false);}}})();
+  return()=>{alive=false;lock.current=false;};
+ // The Copilot component is keyed by workspace and signed-in user.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[businessId]);
+ async function ask(payload:object){
+  const data=await askRaw({...payload,history:true,threadId});
+  if(data.historySaved===false)setHistoryError('This exchange was not saved. Keep this screen open if needed.');
+  else if(data.historySaved===true){
+   setThreadId(data.threadId);setHistoryError('');setRestoredContext(Boolean(data.readContext)||restoredContext);
+   try{await refreshThreads();}catch{setHistoryError('Reply saved, but the history list could not refresh.');}
+  }
+  return data;
+ }
+ async function openHistory(id:string,older=false){
+  if(lock.current||(!older&&!mayDiscard()))return;
+  lock.current=true;setHistoryBusy(true);
+  try{
+   const data=await askRaw({action:'history-open',threadId:id,...(older&&oldest?{before:oldest}:{})});
+   if(!older){clearConversation();setHistoryOpen(false);}
+   showHistory(data,older);setHistoryError('');
+  }catch(e){setHistoryError(e instanceof Error?e.message:'History unavailable.');}
+  finally{lock.current=false;setHistoryBusy(false);}
+ }
+ async function loadMoreThreads(){
+  if(lock.current)return;lock.current=true;setHistoryBusy(true);
+  try{await refreshThreads(threads.length);setHistoryError('');}catch{setHistoryError('History unavailable.');}
+  finally{lock.current=false;setHistoryBusy(false);}
+ }
  async function approveBusiness(){
   const approval=preview?.businessApproval;
   if(!approval||lock.current||!window.confirm(tr('Apply this exact change to your workspace?', 'এই নির্দিষ্ট পরিবর্তনটি Workspace-এ কার্যকর করবেন?')))return;
-  setBusy('approve');lock.current=true;setError('');
+  setBusy('approve');lock.current=true;setError('');setReadContext(null);
   try{
    const data=await ask({action:'business-approve',token:approval.token}) as Preview;
    setPreview(data);setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setLastRequest(null);
@@ -80,11 +140,11 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  }
  async function run(request:Request,label:string){
   if(lock.current||!mayDiscard())return;
-  lock.current=true;setBusy('preview');setError('');setPreview(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
+  lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
   setLastRequest({request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
   try{
    const data=await ask(request) as Preview;
-   setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);
+   setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);setReadContext(typeof data.readContext==='string'?data.readContext:null);
   }catch(e){
    setError(e instanceof Error?e.message:'Request failed.');
   }finally{lock.current=false;setBusy(null);}
@@ -93,9 +153,13 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   const label=action==='scan'?tr('Find confirmed stock-out orders','স্টক শেষ হওয়া অর্ডার খুঁজুন'):tr('Prepare stock-out messages','স্টক শেষের মেসেজ তৈরি করুন');
   void run({action,language:noticeLanguage},label);
  }
+ function clearConversation(){
+  setRestoredContext(false);setMoreTurns(false);setOldest(null);
+  setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
+ }
  function reset(){
   if(lock.current||!mayDiscard())return;
-  setTurns([]);setPreview(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);composer.current?.focus();
+  clearConversation();setReadContext(null);setThreadId(null);setHistoryOpen(false);
  }
  function toggle(id:string){setSelected(prev=>prev.includes(id)?prev.filter(x=>x!==id):preview?.single?[id]:[...prev,id]);}
  async function approve(){
@@ -103,7 +167,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   // Send only the signed, currently selected previews; the server rechecks every approval.
   const tokens=chosen.filter(t=>available(t,Date.now())).map(t=>t.token!);
   if(tokens.length!==chosen.length){setConfirming(false);setNow(Date.now());return;}
-  setConfirming(false);lock.current=true;setBusy('approve');setError('');
+  setConfirming(false);lock.current=true;setBusy('approve');setError('');setReadContext(null);
   try{
    const data=await ask({action:'approve',tokens});
    const returned:Result[]=data.results??[];
@@ -141,7 +205,7 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
   if(error.includes('Order count unavailable'))return 'অর্ডারের সংখ্যা পাওয়া যাচ্ছে না। আবার চেষ্টা করুন অথবা Orders খুলুন।';
   if(error.includes('expired or invalid'))return 'খসড়ার মেয়াদ শেষ হয়েছে বা আর বৈধ নেই। নতুন প্রিভিউ তৈরি করুন। আগে পাঠানোর চেষ্টা করে থাকলে Inbox যাচাই করুন।';
   if(error.includes('Configure an enabled AI'))return 'AI setup থেকে একটি AI মডেল চালু করুন। চাইলে নম্বর দিয়ে মেসেজ তৈরির সুবিধা ব্যবহার করুন।';
-  if(error.includes('AI could not interpret'))return 'নির্দেশটি বোঝা যায়নি। একটি নির্দিষ্ট নম্বর ও কী বলতে হবে লিখুন।';
+  if(error.includes('AI could not interpret'))return 'নির্দেশটি পুরোপুরি বোঝা যায়নি। একটি নির্দিষ্ট প্রশ্ন করুন, যেমন আজ কয়টা অর্ডার আছে বা পণ্যের তালিকা দেখাও।';
   if(error.includes('valid phone'))return 'সঠিক ফোন নম্বর বা #অর্ডার নম্বর এবং মেসেজ লিখুন।';
   if(error.includes('Too many matches'))return 'অনেকগুলো চ্যাট মিলেছে। নির্দিষ্ট #অর্ডার নম্বর ব্যবহার করুন।';
   if(error.includes('access required')||error.includes('Sign in again'))return 'অনুগ্রহ করে Owner, Admin বা Moderator অ্যাকাউন্টে আবার লগইন করুন।';
@@ -155,9 +219,20 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
  ];
  return <section lang={language} className="copilot-section mx-auto flex w-full max-w-5xl min-h-0 min-w-0 flex-1 flex-col gap-2 md:gap-3">
   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5">
-   <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:h-10 sm:w-10"><ShieldCheck size={19}/></span><div className="min-w-0"><p className="text-xs font-semibold text-ink sm:text-sm">{tr('Private assistant','ব্যক্তিগত সহকারী')}</p><p className="hidden text-xs text-subtle sm:block">{tr('Owner, Admin and Moderator','Owner, Admin ও Moderator')}</p></div></div>
-   <div className="flex flex-wrap items-center gap-2"><button type="button" className={secondary} onClick={()=>setLanguage(v=>v==='bn'?'en':'bn')} aria-label={tr('Switch to Bangla','Switch to English')}><Globe size={16}/>{tr('বাংলা','English')}</button><button type="button" className={secondary} disabled={Boolean(busy)} onClick={reset}><Plus size={18}/>{tr('New chat','নতুন চ্যাট')}</button></div>
+   <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:h-10 sm:w-10"><ShieldCheck size={19}/></span><div className="min-w-0"><p className="text-xs font-semibold text-ink sm:text-sm">{tr('Business assistant','ব্যবসার সহকারী')}</p><p className="hidden text-xs text-subtle sm:block">{tr('Owner, Admin and Moderator','Owner, Admin ও Moderator')}</p></div></div>
+   <div className="flex flex-wrap items-center gap-2"><button type="button" className={secondary} onClick={()=>setLanguage(v=>v==='bn'?'en':'bn')} aria-label={tr('Switch to Bangla','Switch to English')}><Globe size={16}/>{tr('বাংলা','English')}</button><button type="button" className={secondary} disabled={Boolean(busy)||historyBusy} onClick={()=>setHistoryOpen(v=>!v)}><Clock3 size={16}/>{tr('History','হিস্টোরি')}</button><button type="button" className={secondary} disabled={Boolean(busy)||historyBusy} onClick={reset}><Plus size={18}/>{tr('New chat','নতুন চ্যাট')}</button></div>
   </div>
+  {historyOpen&&<div className={panel+' shrink-0 space-y-2 p-3'}>
+   <p className="text-sm font-bold">{tr('Business chat history','ব্যবসার চ্যাট হিস্টোরি')}</p>
+   <p className="text-xs text-subtle">{tr('Shared only with authorized staff in this business.','শুধু এই ব্যবসার অনুমোদিত সদস্যরা দেখতে পারবেন।')}</p>
+   <div className="max-h-48 space-y-1 overflow-y-auto">
+    {threads.map(t=><button type="button" key={t.id} disabled={Boolean(busy)||historyBusy} onClick={()=>void openHistory(t.id)} className={'block w-full rounded-lg px-3 py-2 text-left text-sm break-words '+(t.id===threadId?'bg-brand/10 text-brand':'hover:bg-canvas text-ink')}>{t.title}<span className="block text-xs text-subtle">{new Date(t.updated_at).toLocaleString(language==='bn'?'bn-BD':'en-US')}</span></button>)}
+    {!threads.length&&<p className="text-sm text-subtle">{tr('No saved chats yet.','এখনো কোনো চ্যাট সংরক্ষিত নেই।')}</p>}
+   </div>
+   {moreThreads&&<button type="button" className={secondary} disabled={historyBusy||Boolean(busy)} onClick={()=>void loadMoreThreads()}>{tr('More chats','আরও চ্যাট')}</button>}
+  </div>}
+  {historyBusy&&<p role="status" className="flex items-center gap-2 px-2 text-xs text-subtle"><LoaderCircle size={15} className="animate-spin"/>{tr('Loading chat history…','চ্যাট হিস্টোরি লোড হচ্ছে…')}</p>}
+  {historyError&&<p role="alert" className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">{tr(historyError,'চ্যাট হিস্টোরি সংরক্ষণ বা লোড করা যায়নি। এই আলোচনা সংরক্ষিত নাও থাকতে পারে।')}</p>}
   <div className="copilot-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-0.5 pb-2 sm:space-y-4 md:px-1">
    <div className={panel+' p-3 sm:p-4'}>
     {!turns.length&&!guided&&<><h4 className="text-xl font-bold leading-snug text-ink">{tr('What can I help you with?','আজ কী করতে চান?')}</h4><p className="mt-1.5 text-sm leading-6 text-subtle">{tr('Ask in Bangla or English, or choose a task. Messages require your approval.','বাংলা বা ইংরেজিতে নির্দেশ দিন, অথবা একটি কাজ বেছে নিন। মেসেজ পাঠাতে আপনার অনুমতি লাগবে।')}</p></>}
@@ -175,10 +250,11 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
     <CopilotBusinessTools language={language} busy={Boolean(busy)} onRun={(input,label)=>void run({action:'business-task',input},label)}/>
    </div>
    <div role="log" aria-live="polite" aria-label={tr('Chat history','চ্যাটের ইতিহাস')} className="space-y-3">
+    {moreTurns&&threadId&&<button type="button" className={secondary+' w-full'} disabled={historyBusy||Boolean(busy)} onClick={()=>void openHistory(threadId,true)}>{tr('Load earlier messages','পুরোনো মেসেজ দেখুন')}</button>}
     {turns.map((t,i)=><div key={i} ref={i===turns.length-1?latest:undefined} className={'flex min-w-0 gap-2 '+(t.role==='admin'?'justify-end':'items-start')}>
      {t.role==='assistant'&&<span className="mt-1 hidden h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand sm:grid"><Bot size={17}/></span>}
      <div className={'min-w-0 max-w-[96%] rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[88%] '+(t.role==='admin'?'bg-brand text-white dark:text-slate-950':'border border-line bg-panel text-ink')}>
-      <p className="mb-1 text-xs font-bold opacity-80">{t.role==='admin'?tr('You','আপনি'):'AI Copilot'}</p>
+      <p className="mb-1 text-xs font-bold opacity-80">{t.role==='admin'?(t.historical&&!t.own?tr('Team member','টিম সদস্য'):tr('You','আপনি')):'AI Copilot'}</p>
       {t.role==='admin'?<p className="whitespace-pre-wrap break-words">{t.text}</p>:'preview' in t?<><p className="whitespace-pre-wrap break-words">{summaryText(t.preview)}</p>{Boolean(t.preview.items?.length)&&<BusinessItems items={t.preview.items!}/>} {t.preview.summary&&scanDetails(t.preview.summary)}{t.preview.kind==='order-count'&&<div className="mt-3 flex flex-wrap items-center gap-2"><span className="flex items-center gap-1.5 text-xs text-subtle"><ShieldCheck size={14} className="text-brand"/>{tr('Workspace data · read-only','Workspace-এর তথ্য · শুধু পড়া')}</span><button type="button" className={secondary} onClick={onOpenOrders}>{tr('View Orders','Orders দেখুন')}<ArrowRight size={16}/></button></div>}</>:<><p>{tr(number(t.results.filter(accepted).length)+' request(s) accepted or already in outbox.',number(t.results.filter(accepted).length)+'টি মেসেজের অনুরোধ গ্রহণ করা হয়েছে বা Outbox-এ আছে।')}</p>{t.results.some(r=>!accepted(r))&&<p>{tr('Some requests need review.','কিছু মেসেজের অনুরোধ যাচাই করতে হবে।')}</p>}<p className="mt-1 text-subtle">{tr('Check Inbox to verify actual delivery.','বাস্তবে মেসেজ পৌঁছেছে কি না Inbox-এ দেখুন।')}</p></>}
      </div>
     </div>)}
@@ -214,11 +290,15 @@ export function AdminCopilot({businessId,onOpenInbox,onOpenOrders}:{businessId:s
    </div>}
    {error&&<div role="alert" className={panel+' space-y-2 p-3 sm:p-4'}><p className="flex items-start gap-2 text-sm font-semibold text-rose-700 dark:text-rose-300"><AlertCircle size={18} className="shrink-0"/>{errorText()}</p>{language==='bn'&&<details className="text-xs text-subtle"><summary>{tr('Details','বিস্তারিত')}</summary>{error}</details>}{approvalUncertain?<p className="text-sm text-subtle">{tr('Do not create another message until you check Inbox; the previous request may already be queued.','আগের মেসেজ পাঠানোর তালিকায় থাকতে পারে। Inbox না দেখে আবার মেসেজ তৈরি করবেন না।')}</p>:lastRequest&&<button type="button" className={secondary} disabled={Boolean(busy)} onClick={()=>void run(lastRequest.request,lastRequest.label)}>{tr('Try again','আবার চেষ্টা করুন')}</button>}</div>}
   </div>
-  <form className={panel+' copilot-composer shrink-0 p-3 sm:p-4 shadow-soft'} onSubmit={e=>{e.preventDefault();if(command.trim())void run({action:'preview',command,stockContext},command);}}>
+  <form className={panel+' copilot-composer shrink-0 p-3 sm:p-4 shadow-soft'} onSubmit={e=>{e.preventDefault();if(command.trim())void run({action:'preview',command,stockContext,readContext},command);}}>
    <div className="mb-1 flex flex-wrap items-center justify-between gap-1"><label htmlFor="copilot-command" className="block text-sm font-bold">{tr('Ask AI Copilot','AI-কে নির্দেশ দিন')}</label>
    {!turns.length&&!guided&&<button type="button" className="flex min-h-11 items-center gap-1.5 text-left text-xs font-semibold text-brand hover:underline sm:text-sm" disabled={Boolean(busy)} onClick={()=>{setCommand(tr('Tell customer #ORDER_NUMBER: Sorry, your product is out of stock.','#অর্ডার_নম্বর-এর কাস্টমারকে বলো: দুঃখিত, আপনার প্রোডাক্ট শেষ হয়ে গেছে।'));composer.current?.focus();}}><Plus size={16} className="shrink-0"/>{tr('Use example','উদাহরণ দেখুন')}</button>}</div>
-   <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} placeholder={tr('e.g. Total customers, cancel order #123456, or message a customer…','যেমন: মোট কাস্টমার কতটি আছে, অর্ডার 123456 বাতিল করো…')} className={field+' resize-y'} disabled={Boolean(busy)}/>
-   <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="flex max-w-md items-start gap-1.5 text-xs leading-5 text-subtle"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand"/>{tr('Commands may be processed by your AI provider. Never enter passwords or API keys.','নির্দেশ AI প্রোভাইডারের কাছে যেতে পারে। পাসওয়ার্ড বা API key লিখবেন না।')}</p><button type="submit" className={primary+' shrink-0 sm:min-w-36'} disabled={Boolean(busy)||!command.trim()}>{busy?<LoaderCircle size={17} className="animate-spin"/>:<Send size={17}/>} {busy?tr('Working…','কাজ চলছে…'):tr('Ask Copilot','নির্দেশ দিন')}</button></div>
+   <div className="mb-2 flex flex-wrap gap-1.5" aria-label={tr('Suggested read-only questions','শুধু তথ্য দেখার উদাহরণ')}>
+    {[tr('How many confirmed orders today?','আজকের কনফার্ম অর্ডার কয়টা?'),tr('Business overview','ব্যবসার অবস্থা কেমন?'),tr('Last 7 days sales report','গত ৭ দিনের সেলস রিপোর্ট')].map(example=><button key={example} type="button" disabled={Boolean(busy)} className="rounded-full border border-line bg-canvas px-2.5 py-1.5 text-xs leading-4 text-subtle hover:border-brand hover:text-brand disabled:opacity-50" onClick={()=>{setCommand(example);composer.current?.focus();}}>{example}</button>)}
+   </div>
+   {(readContext||restoredContext)&&<p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-brand"><CheckCircle2 size={14}/>{tr('You can follow up on the previous verified answer, e.g. “Yesterday?”.','আগের যাচাইকৃত উত্তরের ভিত্তিতে ফলো-আপ করতে পারেন, যেমন “গতকাল?”।')}</p>}
+   <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} placeholder={tr('e.g. Orders today, business overview, or message a customer…','যেমন: আজ কয়টা অর্ডার, ব্যবসার সারাংশ, বা কাস্টমারকে মেসেজ…')} className={field+' resize-y'} disabled={Boolean(busy)||historyBusy}/>
+   <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="flex max-w-md items-start gap-1.5 text-xs leading-5 text-subtle"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand"/>{tr('Commands may be processed by your AI provider. Never enter passwords or API keys.','নির্দেশ AI প্রোভাইডারের কাছে যেতে পারে। পাসওয়ার্ড বা API key লিখবেন না।')}</p><button type="submit" className={primary+' shrink-0 sm:min-w-36'} disabled={Boolean(busy)||historyBusy||!command.trim()}>{busy?<LoaderCircle size={17} className="animate-spin"/>:<Send size={17}/>} {busy?tr('Working…','কাজ চলছে…'):tr('Ask Copilot','নির্দেশ দিন')}</button></div>
   </form>
   <dialog ref={dialog} aria-labelledby="copilot-confirm-title" onCancel={e=>{e.preventDefault();setConfirming(false);}} className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60">
    {confirming&&<div className="space-y-4 p-4 sm:p-6"><div className="flex items-start gap-3"><span className="rounded-xl bg-brand/10 p-2.5 text-brand"><ShieldCheck size={24}/></span><div><h4 id="copilot-confirm-title" className="text-lg font-bold">{tr('Confirm selected messages','নির্বাচিত মেসেজ নিশ্চিত করুন')}</h4><p className="mt-1 text-sm text-subtle">{number(chosen.length)} {tr('selected conversation(s)','টি নির্বাচিত চ্যাট')}</p></div></div>

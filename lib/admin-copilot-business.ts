@@ -142,7 +142,7 @@ async function read(ctx:Ctx,input:BusinessInput){
  if(input.task==='order-count'){
   const status=input.status??'all';
   if(!ORDER_COUNT_STATUSES.includes(status))throw Error('Unsupported order status');
-  const range=dateRange(input.from,input.to),total=await count(ctx,'orders',status==='all'?undefined:status,range);
+  const range=dateRange(input.from,input.to,input.dateTimezone),total=await count(ctx,'orders',status==='all'?undefined:status,range);
   const reply=formatOrderCount({status,language:bn?'bn':'en'},total);
   return result(reply+(range?tr(' Date range: ',' তারিখের সীমা: ')+range.label:''),[item(tr('Verified order count','যাচাইকৃত অর্ডারের সংখ্যা'),n(total)),item(tr('Order creation date','অর্ডার তৈরির তারিখ'),range?.label??tr('All time','সব সময়'))]);
  }
@@ -159,16 +159,36 @@ async function read(ctx:Ctx,input:BusinessInput){
   return result(tr('Stored Knowledge article','সেভ করা Knowledge আর্টিকেল')+': '+row.title+'.',[item(tr('Category','ক্যাটাগরি'),row.category),item(tr('Source filename','Source filename'),row.source_filename??'—'),item(tr('Stored content','সেভ করা তথ্য'),row.content)]);
  }
 
+ if(input.task==='overview'){
+  const stockQuery=ctx.userDb.from('business_products').select('id',{head:true,count:'exact'}).eq('business_id',ctx.businessId).eq('is_active',true).eq('stock_quantity',0);
+  const [customers,products,orders,pending,confirmed,conversations,articles,stock]=await Promise.all([
+   count(ctx,'customers'),count(ctx,'business_products'),count(ctx,'orders'),count(ctx,'orders','pending'),count(ctx,'orders','confirmed'),
+   count(ctx,'support_conversations'),count(ctx,'knowledge_articles'),stockQuery
+  ]);
+  if(stock.error||typeof stock.count!=='number'||!Number.isSafeInteger(stock.count)||stock.count<0||pending+confirmed>orders)throw Error('Workspace data changed or unavailable. Try again.');
+  const rate=orders===0?tr('Not applicable (no orders)','প্রযোজ্য নয় (অর্ডার নেই)'):((confirmed/orders)*100).toLocaleString(bn?'bn-BD':'en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+'%';
+  const items=[
+   item(tr('Total orders','মোট অর্ডার'),n(orders)),item(tr('Pending orders','পেন্ডিং অর্ডার'),n(pending)),item(tr('Confirmed orders','কনফার্ম অর্ডার'),n(confirmed)),
+   item(tr('Confirmed share of orders','অর্ডারের কনফার্ম হার'),rate),item(tr('Customers','কাস্টমার'),n(customers)),item(tr('Saved products','সেভ করা পণ্য'),n(products)),
+   item(tr('Active products with zero stock','সক্রিয় পণ্য যার স্টক শূন্য'),n(stock.count)),item(tr('Inbox conversations','Inbox conversation'),n(conversations)),item(tr('Knowledge articles','Knowledge আর্টিকেল'),n(articles))
+  ];
+  const summary=tr('Verified snapshot of your selected workspace (all time).','নির্বাচিত Workspace-এর যাচাইকৃত সারাংশ (সব সময়)।');
+  const guidance=[pending?tr('Review '+n(pending)+' pending orders.','পেন্ডিং '+n(pending)+'টি অর্ডার যাচাই করুন।'):'',stock.count?tr('Check '+n(stock.count)+' active products with zero stock.','শূন্য স্টকের '+n(stock.count)+'টি সক্রিয় পণ্য যাচাই করুন।'):''].filter(Boolean).join(' ');
+  return result(summary+(guidance?' '+guidance:''),items);
+ }
  if(input.task==='counts'){
   const [customers,products]=await Promise.all([count(ctx,'customers'),count(ctx,'business_products')]);
   return result('সঠিক Workspace-এর মোট সংখ্যা (সব Products সহ) / Workspace totals.',[item('Customers',customers),item('Products',products)]);
  }
  if(input.task==='report'){
-  const range=dateRange(input.from,input.to);
+  const range=dateRange(input.from,input.to,input.dateTimezone);
   const statuses=['pending','confirmed','cancelled','rejected'];
   const [total,...counts]=await Promise.all([count(ctx,'orders',undefined,range),...statuses.map(s=>count(ctx,'orders',s,range))]);
   if(counts.reduce((a,b)=>a+b,0)!==total)throw Error('Orders changed while reading. Try again.');
-  const items=statuses.map((s,i)=>item(s,counts[i]));items.unshift(item('Total orders',total),item('Order creation date',range?.label??'All time'));
+  const items=statuses.map((s,i)=>item(s,counts[i]));items.unshift(item(tr('Total orders','মোট অর্ডার'),n(total)),item(tr('Order creation date','অর্ডার তৈরির তারিখ'),range?.label??tr('All time','সব সময়')));
+  const rate=(value:number)=>total===0?tr('Not applicable (no orders)','প্রযোজ্য নয় (অর্ডার নেই)'):(value/total*100).toLocaleString(bn?'bn-BD':'en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+'%';
+  items.push(item(tr('Confirmed share of orders','অর্ডারের কনফার্ম হার'),rate(counts[1])),item(tr('Cancelled or rejected share','বাতিল বা রিজেক্টের হার'),rate(counts[2]+counts[3])));
+
   if(counts[1]>5000)return result('৫,০০০-এর বেশি confirmed order; নির্ভুল মোট মূল্য পেতে ছোট date range দিন। / Narrow the date range for value totals.',items);
   const sums=new Map<string,bigint>();let missing=0,seen=0,last='';
   while(seen<counts[1]){
@@ -182,7 +202,7 @@ async function read(ctx:Ctx,input:BusinessInput){
   if(seen!==counts[1]||await count(ctx,'orders','confirmed',range)!==seen)throw Error('Orders changed while reading. Try again.');
   for(const [currency,n] of sums)items.push(item('Confirmed order value · '+currency,(n/BigInt(100)).toString()+'.'+(n%BigInt(100)).toString().padStart(2,'0')));
   items.push(item('Confirmed orders with unknown amount',missing));
-  return result('Confirmed Order Value — পেমেন্ট বা প্রকৃত Revenue নয়। Delivery, refund ও payment তথ্য এই রিপোর্টে নেই।',items);
+  return result(tr('Confirmed order value is not payments or actual revenue. Delivery, refund and payment data are not included in this report.','কনফার্ম অর্ডারের মূল্য পেমেন্ট বা প্রকৃত Revenue নয়। Delivery, refund ও payment তথ্য এই রিপোর্টে নেই।'),items);
  }
  if(input.task==='history'){
   const chat=await historyChat(ctx,input.identifier);

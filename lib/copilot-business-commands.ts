@@ -1,7 +1,7 @@
 // Deliberately bounded grammar. Unrecognized qualifiers must not trigger a mutation.
-export type BusinessTask='counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'product-count'|'product-detail'|'customer-count'|'order-count'|'order-status'|'knowledge-count'|'knowledge-detail'|'conversation-count'|'message-count'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
-export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;language?:'bn'|'en';status?:'all'|'pending'|'confirmed'|'cancelled'|'rejected';filter?:'all'|'active'|'in-stock'|'out-of-stock'};
-export const READ_TASKS=new Set<BusinessTask>(['counts','report','history','knowledge-list','knowledge-files','product-list','product-count','product-detail','customer-count','order-count','order-status','knowledge-count','knowledge-detail','conversation-count','message-count']);
+export type BusinessTask='overview'|'counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'product-count'|'product-detail'|'customer-count'|'order-count'|'order-status'|'knowledge-count'|'knowledge-detail'|'conversation-count'|'message-count'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
+export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;dateTimezone?:'Asia/Dhaka';language?:'bn'|'en';status?:'all'|'pending'|'confirmed'|'cancelled'|'rejected';filter?:'all'|'active'|'in-stock'|'out-of-stock'};
+export const READ_TASKS=new Set<BusinessTask>(['overview','counts','report','history','knowledge-list','knowledge-files','product-list','product-count','product-detail','customer-count','order-count','order-status','knowledge-count','knowledge-detail','conversation-count','message-count']);
 export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  const s=raw.normalize('NFKC').replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim().replace(/[?।!]+$/,'').trim();
  const lower=s.toLowerCase();
@@ -63,10 +63,12 @@ export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  if(/^(?:enable automatic replies|disable automatic replies|AI auto reply (?:on|off))$/i.test(s))return {task:'ai-enabled',value:/^(enable)| on$/i.test(s)?'true':'false'};
  return null;
 }
-export function dateRange(from:unknown,to:unknown){
+export function dateRange(from:unknown,to:unknown,timezone?:unknown){
+ if(timezone!==undefined&&timezone!=='Asia/Dhaka')throw Error('Unsupported date timezone.');
  if((from===undefined||from==='')&&(to===undefined||to===''))return null;
  if(typeof from!=='string'||typeof to!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to))throw Error('Enter both dates (YYYY-MM-DD).');
  const start=new Date(from+'T00:00:00Z'),end=new Date(to+'T00:00:00Z');
  if(!Number.isFinite(+start)||!Number.isFinite(+end)||start.toISOString().slice(0,10)!==from||end.toISOString().slice(0,10)!==to||+end<+start||+end-+start>365*86400000)throw Error('Invalid date range; use up to 366 calendar days.');
- return {start:start.toISOString(),end:new Date(+end+86400000).toISOString(),label:from+' – '+to+' (UTC)'};
+ const offset=timezone==='Asia/Dhaka'?6*60*60000:0;
+ return {start:new Date(+start-offset).toISOString(),end:new Date(+end+86400000-offset).toISOString(),label:from+' – '+to+' ('+(timezone??'UTC')+')'};
 }

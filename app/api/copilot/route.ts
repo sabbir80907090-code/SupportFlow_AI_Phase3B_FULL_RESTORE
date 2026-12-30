@@ -6,6 +6,9 @@ import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrder
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
 import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
+import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation} from '@/lib/copilot-smart-read';
+import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
+import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor} from '@/lib/copilot-history';
 export const runtime='nodejs';
 export const maxDuration=60;
 const headers={'Cache-Control':'no-store'};
@@ -122,6 +125,14 @@ async function execute(ctx:Context,approval:Approval){
  if(error||typeof data!=='string')throw Error('Queueing unconfirmed. Check Inbox before retrying.');
  return {id:chat.id,outboxId:data,status:'queued'};
 }
+// The browser receives only a signed read continuation, never raw data or an
+// approval. A fresh verified read always runs under the current actor's RLS.
+function withReadContext<T extends {kind:string}>(ctx:Context,result:T,input:BusinessInput){
+ const token=result.kind==='business-read'?signReadContext(input,ctx):null;
+ const historyAnchor=result.kind==='business-read'?cleanHistoryAnchor(input,ctx):null;
+ return {...result,...(token?{readContext:token}:{}),...(historyAnchor?{historyAnchor}:{})};
+}
+const localReply=(reply:string)=>NextResponse.json({reply,targets:[],kind:'clarify'},{headers});
 // Verify a named scope against the authenticated selected workspace. No
 // model/user-supplied tenant ID is used to select records.
 async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:BusinessInput){
@@ -135,16 +146,12 @@ async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:Busi
  try{
   const result=await previewBusiness(ctx,input);
   if(result.kind!=='business-read')return fail('Unsafe tool result.',503);
-  return NextResponse.json({...result,reply:'Workspace: '+workspace.name+' · '+result.reply},{headers});
+  return NextResponse.json(withReadContext(ctx,{...result,reply:'Workspace: '+workspace.name+' · '+result.reply},input),{headers});
  }catch(e){return fail(e instanceof Error?e.message:'Verified read unavailable.',409)}
 }
-export async function POST(req:NextRequest){
- try{
-  const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
-  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
-  let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,topics:string[]=[]){
   if(input?.action==='business-task'||input?.action==='business-approve'){
-   try{return NextResponse.json(input.action==='business-task'?await previewBusiness(ctx,input.input):await approveBusiness(ctx,input.token),{headers});}
+   try{return NextResponse.json(input.action==='business-task'?withReadContext(ctx,await previewBusiness(ctx,input.input),input.input):await approveBusiness(ctx,input.token),{headers});}
    catch(e){return fail(e instanceof Error?e.message:'Business action failed.',409)}
   }
   // Guided message drafting does not require an AI provider and preserves the exact admin text.
@@ -156,6 +163,27 @@ export async function POST(req:NextRequest){
   }
   if(input?.action==='preview'){
    if(!validText(input.command,1600))return fail('Enter a clear command.');
+   const greeting=simpleConversation(input.command);
+   if(greeting)return localReply(greeting);
+   // Continuations are narrow read-only syntax. Bad/stale tokens cannot
+   // select arbitrary tools, IDs, a different workspace, or any write.
+   // Reopened threads use server-stored verified anchors. Browser tokens
+   // remain a short-lived fallback only when no durable thread is selected.
+   if(!input.threadId&&input.readContext&&!previous)try{previous=readReadContext(input.readContext,ctx);}catch{/* Expired, forged, or different actor. */}
+   const historyFollow=historyFollowUp(input.command,previous);
+   if(recognizeFollowUp(input.command)||historyFollow){
+    const bn=/[\u0980-\u09ff]/.test(input.command);
+    const followUp=historyFollow??resolveReadFollowUp(input.command,previous);
+    if(!followUp)return localReply(bn?'আগের যাচাইকৃত প্রশ্নটি পাওয়া যায়নি বা এই ফলো-আপ সেখানে প্রযোজ্য নয়। পুরো প্রশ্নটি লিখুন, যেমন "গতকাল কয়টা অর্ডার ছিল?"।':'I do not have a matching verified previous question. Please ask the full question, such as "How many orders yesterday?".');
+    return runWorkspaceRead(ctx,null,followUp);
+   }
+   const smartNamed=namedWorkspaceSuffix(input.command);
+   if(smartNamed){
+    const smart=recognizeSmartRead(smartNamed.command);
+    if(smart)return runWorkspaceRead(ctx,smartNamed.name,smart);
+   }
+   const smartRead=recognizeSmartRead(input.command);
+   if(smartRead)return runWorkspaceRead(ctx,null,smartRead);
    // Count only actual rows visible to the authenticated user (RLS + explicit workspace filter).
    // No AI key, customer data, or order mutation is involved for this read-only action.
    const question=recognizeOrderCount(input.command);
@@ -164,10 +192,10 @@ export async function POST(req:NextRequest){
     if(question.status!=='all')query=query.eq('status',question.status);
     const {count,error}=await query;
     if(error||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)return fail('Order count unavailable. Try again or open Orders.',503);
-    return NextResponse.json({reply:formatOrderCount(question,count),targets:[],kind:'order-count',orderCount:{count,status:question.status}},{headers});
+    return NextResponse.json({reply:formatOrderCount(question,count),targets:[],kind:'order-count',orderCount:{count,status:question.status},readContext:signReadContext({task:'order-count',status:question.status,language:question.language},ctx)},{headers});
    }
    const business=recognizeBusinessCommand(input.command);
-   if(business){try{return NextResponse.json(await previewBusiness(ctx,business),{headers});}catch(e){return fail(e instanceof Error?e.message:'Business task failed.',409)}}
+   if(business){try{return NextResponse.json(withReadContext(ctx,await previewBusiness(ctx,business),business),{headers});}catch(e){return fail(e instanceof Error?e.message:'Business task failed.',409)}}
    // Common named-workspace reads can be verified without paying for/model
    // interpreting a simple count. Named write requests never use this shortcut.
    const named=namedWorkspaceSuffix(input.command);
@@ -177,7 +205,7 @@ export async function POST(req:NextRequest){
     const namedRead=recognizeBusinessCommand(named.command);
     if(namedRead&&READ_TASKS.has(namedRead.task))return runWorkspaceRead(ctx,named.name,{...namedRead,language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'});
    }
-   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){
@@ -200,5 +228,46 @@ export async function POST(req:NextRequest){
    return NextResponse.json({results},{headers});
   }
   return fail('Unsupported action.');
+}
+export async function POST(req:NextRequest){
+ try{
+  const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
+  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
+  let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
+  if(!input||typeof input!=='object'||Array.isArray(input))return fail('Invalid request.');
+  if(input.action==='history-list'){
+   const offset=input.offset??0;
+   if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)return fail('Invalid history page.');
+   try{return NextResponse.json(await listThreads(ctx,offset),{headers});}catch{return fail('Chat history unavailable.',503);}
+  }
+  if(input.action==='history-open'){
+   const before=input.before;
+   if(typeof input.threadId!=='string'||!UUID.test(input.threadId)||before!==undefined&&(!Number.isSafeInteger(before)||before<1))return fail('Invalid history request.');
+   try{
+    const history=await openThread(ctx,input.threadId,before);
+    if(!history)return fail('Chat not available',404);
+    return NextResponse.json({thread:history.thread,turns:history.turns,more:history.more,hasContext:Boolean(history.previous)},{headers});
+   }catch{return fail('Chat history unavailable.',503);}
+  }
+  const persistent=input.history===true;
+  const threadId=persistent?input.threadId??null:null;
+  let previous:BusinessInput|null=null,topics:string[]=[];
+  if(threadId!==null){
+   if(typeof threadId!=='string'||!UUID.test(threadId))return fail('Invalid chat ID.');
+   try{
+    const history=await openThread(ctx,threadId);
+    if(!history)return fail('Chat not available',404);
+    previous=history.previous;topics=history.topics;
+   }catch{return fail('Chat history unavailable. Try again before continuing this chat.',503);}
+  }
+  const response=await dispatch(ctx,input,previous,topics);
+  if(!response.ok)return response;
+  const data=await response.json();
+  if(persistent){
+   try{data.threadId=await appendTurn(ctx,threadId,input,data);data.historySaved=true;}
+   catch{data.historySaved=false;}
+  }
+  delete data.historyAnchor;
+  return NextResponse.json(data,{headers});
  }catch{return fail('Copilot could not complete the request. Verify Inbox before retrying.',503)}
 }
