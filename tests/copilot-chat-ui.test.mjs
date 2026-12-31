@@ -34,21 +34,21 @@ test('model and API key picker lives beside Tools in the message composer, not i
  assert.equal((ui.match(/<CopilotModelPicker\b/g)||[]).length,1);
  assert.match(toolbar,/value=\{modelChoice\}.*onChange=\{setModelChoice\}/);
 });
-test('history is a closed-by-default native side drawer, never an inline top or always-visible desktop rail',()=>{
+test('history is a closed-by-default non-modal pane inside Copilot, never over the main navigation',()=>{
  const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
- const drawer=ui.indexOf('<dialog id="copilot-history"');
  const layout=ui.indexOf('<div className="copilot-chat-layout">');
- assert.ok(drawer>=0&&drawer<layout);
+ const pane=ui.indexOf('<aside id="copilot-history"');
+ const conversation=ui.indexOf('<div className="copilot-conversation">');
+ assert.ok(layout>=0&&layout<pane&&pane<conversation);
  assert.match(ui,/\[historyOpen,setHistoryOpen\]=useState\(false\)/);
- assert.match(ui,/historyOpen&&!drawer\.open\)drawer\.showModal\(\)/);
- assert.match(ui,/aria-haspopup="dialog"[^>]*aria-expanded=\{historyOpen\}[^>]*aria-controls="copilot-history"/);
- assert.match(ui,/onCancel=\{e=>\{e\.preventDefault\(\);setHistoryOpen\(false\);\}\}/);
- assert.match(ui,/if\(!older\)\{clearConversation\(\);setHistoryOpen\(false\);\}/);
- assert.match(css,/\.copilot-history-dialog\s*\{[^}]*position:fixed;[^}]*inset:0 auto 0 0;/);
- assert.match(css,/\.copilot-history-dialog::backdrop/);
- assert.doesNotMatch(css,/\.copilot-history-rail\.is-open/);
- assert.doesNotMatch(css,/\.copilot-mobile-history[^{}]*\{display:none/);
+ assert.match(ui,/historyOpen&&<aside id="copilot-history"/);
+ assert.match(ui,/aria-expanded=\{historyOpen\}[^>]*aria-controls="copilot-history"/);
+ assert.match(ui,/if\(!older\)\{clearConversation\(\);if\(window\.matchMedia/);
+ assert.doesNotMatch(ui,/<dialog id="copilot-history"/);
+ assert.match(css,/\.copilot-history-pane\s*\{[^}]*flex:/);
+ assert.match(css,/\.copilot-chat-layout\s*\{[^}]*flex-direction:row/);
+ assert.doesNotMatch(css,/\.copilot-history-pane[^{}]*\{[^}]*position:fixed/);
 });
 test('ten minutes of inactivity starts a new chat, while activity and unfinished work keep the conversation',()=>{
  const {COPILOT_IDLE_MS,shouldStartNewCopilotChat,initialCopilotThread,parseCopilotSession}=m.exports;
@@ -80,4 +80,33 @@ test('automatic idle reset preserves stored history, protected drafts and approv
  assert.match(ui,/protectedWork[\s\S]*?command\.trim\(\)[\s\S]*?approvalUncertain/);
  assert.match(ui,/clearConversation\(false\);setThreadId\(null\)/);
  assert.doesNotMatch(ui,/action:'history-delete'/);
+});
+
+test('long AI answers open at the latest question instead of jumping past it',()=>{
+ const {latestExchangeScrollTop}=m.exports;
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:900,preferQuestion:true}),900);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1200,clientHeight:500,questionTop:850,preferQuestion:true}),700);
+ assert.equal(latestExchangeScrollTop({scrollHeight:300,clientHeight:500,questionTop:0,preferQuestion:true}),0);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:900,preferQuestion:false}),1300);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:null,preferQuestion:true}),1300);
+});
+test('chat turns use distinct left and right lanes, and answer data uses a compact responsive layout',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ const data=readFileSync(new URL('../components/copilot-business-tools.tsx',import.meta.url),'utf8');
+ assert.match(ui,/latestExchangeScrollTop\(/);
+ assert.match(ui,/data-chat-role=\{t.role\}/);
+ assert.match(css,/\.copilot-message-row\.is-user\s*\{[^}]*justify-content:flex-end/);
+ assert.match(css,/\.copilot-message-row\.is-assistant\s*\{[^}]*justify-content:flex-start/);
+ assert.match(ui,/<BusinessItems items=\{t.preview.items!\} compact\/>/);
+ assert.match(data,/copilot-answer-grid/);
+ assert.match(css,/\.copilot-answer-grid\s*\{[^}]*display:grid/);
+});
+test('tools menu is beside the composer, not prepended to conversation history',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.ok(ui.indexOf('id="copilot-tools-panel"')>ui.indexOf('className="copilot-composer"'));
+ assert.doesNotMatch(ui,/toolsOpen&&!guided\)scrollArea\.current\?\.scrollTo/);
+ assert.match(ui,/className="copilot-tool-description"\>\{detail\}/);
+ assert.match(css,/\.copilot-tools-panel\s*\{[^}]*position:absolute/);
 });

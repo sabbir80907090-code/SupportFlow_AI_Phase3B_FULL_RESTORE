@@ -39,3 +39,10 @@ export function initialCopilotThread(threads:Thread[],session:CopilotSession|nul
 export function shouldStartNewCopilotChat({now,lastActivityAt,hasChat,protectedWork}:{now:number;lastActivityAt:number;hasChat:boolean;protectedWork:boolean}):boolean{
  return hasChat&&!protectedWork&&Number.isFinite(now)&&Number.isFinite(lastActivityAt)&&now-lastActivityAt>=COPILOT_IDLE_MS;
 }
+
+// Keep the latest prompt in view when an answer is taller than the chat viewport.
+// Interactive approval panels still scroll to the bottom so their controls are reachable.
+export function latestExchangeScrollTop({scrollHeight,clientHeight,questionTop,preferQuestion}:{scrollHeight:number;clientHeight:number;questionTop:number|null;preferQuestion:boolean}):number{
+ const bottom=Math.max(0,scrollHeight-clientHeight);
+ return preferQuestion&&questionTop!==null?Math.max(0,Math.min(bottom,questionTop)):bottom;
+}

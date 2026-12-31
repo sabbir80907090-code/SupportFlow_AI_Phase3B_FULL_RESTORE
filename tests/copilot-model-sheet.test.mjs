@@ -23,3 +23,12 @@ test('reference-inspired sheet keeps API-bound options, one grouped list and sel
  assert.match(ui,/request\(\{action:'models-discover',keyId:id\}\)/);
  assert.doesNotMatch(ui,/Pro, Max, or Ultra|More models|Effort/);
 });
+test('model selection is a non-modal menu attached to the composer, with escape and selected state',()=>{
+ const ui=readFileSync(new URL('../components/copilot-model-picker.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.doesNotMatch(ui,/showModal\(|<dialog\b/);
+ assert.match(ui,/aria-expanded=\{open\}/);
+ assert.match(ui,/aria-controls="copilot-model-menu"/);
+ assert.match(ui,/event\.key==='Escape'/);
+ assert.match(css,/\.copilot-model-menu\s*\{[^}]*position:absolute/);
+});
