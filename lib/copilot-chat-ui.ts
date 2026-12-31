@@ -46,3 +46,8 @@ export function latestExchangeScrollTop({scrollHeight,clientHeight,questionTop,p
  const bottom=Math.max(0,scrollHeight-clientHeight);
  return preferQuestion&&questionTop!==null?Math.max(0,Math.min(bottom,questionTop)):bottom;
 }
+
+/** Name shown in the private Copilot UI, not a provider or system prompt. */
+export function copilotDisplayName(workspaceName:string,profileName:string|null){
+ return (profileName?.trim()||workspaceName.trim()||"Business")+" AI";
+}

@@ -410,3 +410,44 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .voice-typing-status.is-listening{color:#dc2626}.dark .voice-typing-status.is-listening{color:#fca5a5}
 @media(max-width:420px){.inbox-composer-form{gap:.2rem;padding-inline:.35rem}.copilot-composer-actions{gap:.2rem}.copilot-model-trigger{max-width:min(160px,35vw)}.copilot-composer-toolbar{gap:.2rem}}
 @media(prefers-reduced-motion:reduce){.voice-typing-menu{animation:none}}
+
+/* Compact dashboard type without changing the main sidebar, spacing, hit targets,
+   browser zoom or print labels. Existing small captions remain readable. */
+@media screen {
+ .workspace-main {font-size:.875rem}
+ .workspace-main :where(.text-sm) {font-size:.8125rem}
+ .workspace-main :where(.text-base) {font-size:.875rem}
+ .workspace-main :where(.text-lg) {font-size:1rem}
+ .workspace-main :where(.text-xl) {font-size:1.125rem}
+ .workspace-main :where(.text-2xl) {font-size:1.3125rem}
+ .workspace-main :where(.text-3xl) {font-size:1.5rem}
+ .workspace-main :where(.text-4xl) {font-size:1.75rem}
+ .workspace-main .copilot-empty-state h4 {font-size:clamp(1.25rem,2.5vw,1.5rem)}
+ .workspace-main .copilot-business-name {max-width:100%;overflow-wrap:anywhere}
+ .workspace-main .copilot-history-header h3 {font-size:1.125rem}
+ .workspace-main .copilot-history-item {font-size:.875rem}
+ .workspace-main .copilot-message-body {font-size:.9375rem;line-height:1.65}
+ .workspace-main .copilot-answer-item dd {font-size:.875rem}
+ .workspace-main .copilot-composer-input,.workspace-main .copilot-history-search input,
+ .workspace-main .inbox-search input,.workspace-main .inbox-composer-input {font-size:.875rem}
+ .workspace-main .inbox-customer-name,.workspace-main .inbox-message-text {font-size:.875rem}
+ .workspace-main .copilot-message-label {overflow-wrap:anywhere}
+}
+@media screen and (min-width:640px) {
+ .workspace-main :where(.sm\:text-sm) {font-size:.8125rem}
+ .workspace-main :where(.sm\:text-xl) {font-size:1.125rem}
+ .workspace-main :where(.sm\:text-2xl) {font-size:1.3125rem}
+ .workspace-main :where(.sm\:text-3xl) {font-size:1.5rem}
+ .workspace-main :where(.sm\:text-4xl) {font-size:1.75rem}
+}
+@media screen and (max-width:767px) {
+ .workspace-main {font-size:.9375rem}
+ .workspace-main :where(.text-sm,.sm\:text-sm) {font-size:.875rem}
+ .workspace-main :where(.text-base) {font-size:.9375rem}
+ /* Preserve legibility and avoid automatic input zoom on phones. */
+ .workspace-main :where(input,textarea,select) {font-size:1rem}
+ .workspace-main .copilot-composer-input,.workspace-main .copilot-history-search input,
+ .workspace-main .inbox-search input,.workspace-main .inbox-composer-input,
+ .workspace-main .copilot-history-rename input,.workspace-main .inbox-filter-select {font-size:1rem}
+ .workspace-main .inbox-message-text,.workspace-main .inbox-customer-name {font-size:.9375rem}
+}
