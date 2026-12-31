@@ -29,3 +29,13 @@ test('profile validation limits lengths and never includes workspace credentials
  assert.throws(()=>validateBusinessProfile({...p,bio:'x'.repeat(1001)}));
  assert.throws(()=>validateBusinessProfile({...p,email:'bad'}));
 });
+test('Business Profile is a Settings subpage, never a standalone dashboard navigation item',()=>{
+ const page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
+ const settings=readFileSync(new URL('../components/workspace-settings.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(page,/\['Business Profile',/);
+ assert.doesNotMatch(page,/tab==='Business Profile'/);
+ assert.doesNotMatch(page,/<BusinessProfile\b/);
+ assert.match(settings,/Business Profile/);
+ assert.match(settings,/Back to Settings/);
+ assert.match(settings,/<BusinessProfile[\s\S]*?businessId=\{businessId\}[\s\S]*?canEdit=\{canManage\}/);
+});
