@@ -42,7 +42,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(''),[toolsOpen,setToolsOpen]=useState(false),[modelOpen,setModelOpen]=useState(false),[copyStatus,setCopyStatus]=useState(''),[copiedIndex,setCopiedIndex]=useState<number|null>(null);
  const toolsPanel=useRef<HTMLDivElement>(null),toolsTrigger=useRef<HTMLButtonElement>(null);
- const historyDrawer=useRef<HTMLDialogElement>(null),copilotRoot=useRef<HTMLElement>(null);
+ const historyPane=useRef<HTMLElement>(null),historyTrigger=useRef<HTMLButtonElement>(null),copilotRoot=useRef<HTMLElement>(null);
  const lastActivity=useRef(Date.now()),lastWrite=useRef(0);
  const sessionKey='bartacare:copilot-view:v1:'+businessId+':'+actorId;
  function rememberSession(id:string|null,at:number){
@@ -112,12 +112,16 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   if(confirming&&!d.open)d.showModal();
   else if(!confirming&&d.open)d.close();
  },[confirming]);
- useLayoutEffect(()=>{
-  const drawer=historyDrawer.current;
-  if(!drawer)return;
-  if(historyOpen&&!drawer.open)drawer.showModal();
-  else if(!historyOpen&&drawer.open)drawer.close();
+ useEffect(()=>{
+  if(!historyOpen)return;
+  historyPane.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true});
  },[historyOpen]);
+ useEffect(()=>{
+  if(!historyOpen||toolsOpen||guided||modelOpen||confirming)return;
+  const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setHistoryOpen(false);historyTrigger.current?.focus();}};
+  document.addEventListener('keydown',dismiss);
+  return()=>document.removeEventListener('keydown',dismiss);
+ },[historyOpen,toolsOpen,guided,modelOpen,confirming]);
  async function askRaw(payload:object){
   const sb=getSupabase();if(!sb)throw Error('Workspace unavailable.');
   const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in again.');
@@ -171,7 +175,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   lock.current=true;setHistoryBusy(true);
   try{
    const data=await askRaw({action:'history-open',threadId:id,...(older&&oldest?{before:oldest}:{})});
-   if(!older){clearConversation();setHistoryOpen(false);}
+   if(!older){clearConversation();if(window.matchMedia('(max-width:1023px)').matches)setHistoryOpen(false);}
    showHistory(data,older);setHistoryError('');
   }catch(e){setHistoryError(e instanceof Error?e.message:'History unavailable.');}
   finally{lock.current=false;setHistoryBusy(false);}
@@ -308,7 +312,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  return <section ref={copilotRoot} lang={language} className="copilot-section copilot-chat-shell" onPointerDownCapture={markActivity} onPointerMoveCapture={markActivity} onKeyDownCapture={markActivity} onInputCapture={markActivity} onWheelCapture={markActivity} onTouchMoveCapture={markActivity} onScrollCapture={markActivity}>
   <header className="copilot-chat-header">
    <div className="flex min-w-0 items-center gap-2.5">
-    <button type="button" className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-haspopup="dialog" aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{setHistoryQuery('');setHistoryOpen(true);}}><Menu size={22}/></button>
+    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
     <span className="copilot-brand-mark"><Sparkles size={19}/></span>
     <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight">BartaCare Copilot</p></div>
    </div>
@@ -317,11 +321,11 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
     <button type="button" className="copilot-icon-button" disabled={disabled} onClick={reset} aria-label={tr('New chat','নতুন চ্যাট')} title={tr('New chat','নতুন চ্যাট')}><SquarePen size={19}/></button>
    </div>
   </header>
-  <dialog id="copilot-history" ref={historyDrawer} aria-labelledby="copilot-history-title" className="copilot-history-dialog" onCancel={e=>{e.preventDefault();setHistoryOpen(false);}} onClose={()=>{if(!historyDrawer.current?.open)setHistoryOpen(false);}} onClick={e=>{if(e.target===e.currentTarget)setHistoryOpen(false);}}>
-   <aside className="copilot-history-rail">
+  <div className="copilot-chat-layout">
+   {historyOpen&&<aside id="copilot-history" ref={historyPane} className="copilot-history-pane" aria-labelledby="copilot-history-title"><div className="copilot-history-rail">
     <div className="copilot-history-header">
      <div className="min-w-0"><h3 id="copilot-history-title">{tr('Chats','চ্যাট হিস্টোরি')}</h3><p>{tr('BartaCare Copilot','BartaCare Copilot')}</p></div>
-     <button type="button" className="copilot-icon-button" aria-label={tr('Close history','হিস্টোরি বন্ধ করুন')} onClick={()=>setHistoryOpen(false)}><X size={21}/></button>
+     <button type="button" className="copilot-icon-button" aria-label={tr('Close history','হিস্টোরি বন্ধ করুন')} onClick={()=>{setHistoryOpen(false);historyTrigger.current?.focus();}}><X size={21}/></button>
     </div>
     <button type="button" className="copilot-new-chat" disabled={disabled} onClick={reset}><SquarePen size={19}/>{tr('New chat','নতুন চ্যাট')}</button>
     <div className="copilot-history-search"><Search size={16} className="shrink-0 text-subtle"/><input value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder={tr('Search loaded chats','লোড করা চ্যাট খুঁজুন')} aria-label={tr('Search loaded chats','লোড করা চ্যাট খুঁজুন')}/>{historyQuery&&<button type="button" aria-label={tr('Clear search','সার্চ মুছুন')} onClick={()=>setHistoryQuery('')}><X size={15}/></button>}</div>
@@ -333,9 +337,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
      {moreThreads&&<button type="button" className="copilot-more-chats" disabled={disabled} onClick={()=>void loadMoreThreads()}>{tr('Load more chats','আরও চ্যাট দেখুন')}<ChevronDown size={15}/></button>}
     </div>
     <p className="copilot-history-note"><ShieldCheck size={16} className="shrink-0"/>{tr('Shared only with authorized staff in this business.','শুধু এই ব্যবসার অনুমোদিত সদস্যরা দেখতে পারবেন।')}</p>
-   </aside>
-  </dialog>
-  <div className="copilot-chat-layout">
+   </div></aside>}
    <div className="copilot-conversation">
     {historyError&&<p role="alert" className="copilot-history-error">{tr(historyError,'চ্যাট হিস্টোরি সংরক্ষণ বা লোড করা যায়নি। এই আলোচনা সংরক্ষিত নাও থাকতে পারে।')}</p>}
     <div ref={scrollArea} className="copilot-scroll">

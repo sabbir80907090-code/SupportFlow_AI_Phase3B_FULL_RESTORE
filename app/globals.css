@@ -104,14 +104,13 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-brand-mark,.copilot-message-avatar {display:grid;place-items:center;flex-shrink:0;border:1px solid hsl(var(--brand)/.22);background:hsl(var(--brand)/.10);color:hsl(var(--brand));border-radius:12px;width:38px;height:38px}
 .copilot-icon-button {display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:44px;min-width:44px;padding:.45rem .65rem;border-radius:10px;color:hsl(var(--ink));transition:background .15s}
 .copilot-icon-button:hover,.copilot-tools-button:hover,.copilot-copy-button:hover {background:hsl(var(--canvas))}
-.copilot-chat-layout {display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}
-/* Chat history belongs in a modal side drawer at every screen width. */
-.copilot-history-dialog {position:fixed;inset:0 auto 0 0;margin:0;width:min(340px,90vw);max-width:none;height:100dvh;max-height:none;padding:0;border:0;border-right:1px solid hsl(var(--line));border-radius:0 18px 18px 0;background:hsl(var(--canvas));color:hsl(var(--ink));overflow:hidden;box-shadow:12px 0 42px #0004}
-.copilot-history-dialog[open]{display:flex;animation:copilot-history-slide .22s cubic-bezier(.2,.75,.25,1) both}
-.copilot-history-dialog::backdrop{background:rgba(0,0,0,.55);animation:copilot-history-fade .18s ease-out both}
-@keyframes copilot-history-slide{from{transform:translateX(-100%)}to{transform:translateX(0)}}
-@keyframes copilot-history-fade{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.copilot-history-dialog[open],.copilot-history-dialog::backdrop{animation:none}}
+.copilot-chat-layout {position:relative;display:flex;flex:1;min-height:0;min-width:0;flex-direction:row}
+ /* History sits inside the Copilot workspace, never on top of the main business sidebar. */
+.copilot-history-pane {display:flex;flex:0 0 clamp(13rem,22vw,17rem);min-width:0;min-height:0;overflow:hidden;border-right:1px solid hsl(var(--line));background:hsl(var(--canvas))}
+@media(max-width:1023px){
+ .copilot-history-pane {position:absolute;inset:0 auto 0 0;width:min(19rem,94%);max-height:100%;z-index:20;box-shadow:8px 0 28px #0004}
+}
+@media(max-width:767px) and (max-height:620px){.copilot-history-pane{max-height:65dvh}}
 .copilot-history-rail {display:flex;flex:1;min-height:0;min-width:0;width:100%;background:hsl(var(--canvas));padding:max(.85rem,env(safe-area-inset-top)) .9rem max(.85rem,env(safe-area-inset-bottom));gap:.8rem;flex-direction:column}
 .copilot-history-header{display:flex;justify-content:space-between;align-items:center;gap:.6rem;padding:.15rem .2rem .45rem;flex-shrink:0}
 .copilot-history-header h3{font-size:1.35rem;font-weight:750;line-height:1.3;letter-spacing:-.03em}
