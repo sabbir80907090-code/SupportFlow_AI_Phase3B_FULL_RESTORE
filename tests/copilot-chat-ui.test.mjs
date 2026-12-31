@@ -81,3 +81,32 @@ test('automatic idle reset preserves stored history, protected drafts and approv
  assert.match(ui,/clearConversation\(false\);setThreadId\(null\)/);
  assert.doesNotMatch(ui,/action:'history-delete'/);
 });
+
+test('long AI answers open at the latest question instead of jumping past it',()=>{
+ const {latestExchangeScrollTop}=m.exports;
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:900,preferQuestion:true}),900);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1200,clientHeight:500,questionTop:850,preferQuestion:true}),700);
+ assert.equal(latestExchangeScrollTop({scrollHeight:300,clientHeight:500,questionTop:0,preferQuestion:true}),0);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:900,preferQuestion:false}),1300);
+ assert.equal(latestExchangeScrollTop({scrollHeight:1800,clientHeight:500,questionTop:null,preferQuestion:true}),1300);
+});
+test('chat turns use distinct left and right lanes, and answer data uses a compact responsive layout',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ const data=readFileSync(new URL('../components/copilot-business-tools.tsx',import.meta.url),'utf8');
+ assert.match(ui,/latestExchangeScrollTop\(/);
+ assert.match(ui,/data-chat-role=\{t.role\}/);
+ assert.match(css,/\.copilot-message-row\.is-user\s*\{[^}]*justify-content:flex-end/);
+ assert.match(css,/\.copilot-message-row\.is-assistant\s*\{[^}]*justify-content:flex-start/);
+ assert.match(ui,/<BusinessItems items=\{t.preview.items!\} compact\/>/);
+ assert.match(data,/copilot-answer-grid/);
+ assert.match(css,/\.copilot-answer-grid\s*\{[^}]*display:grid/);
+});
+test('tools menu is beside the composer, not prepended to conversation history',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.ok(ui.indexOf('id="copilot-tools-panel"')>ui.indexOf('className="copilot-composer"'));
+ assert.doesNotMatch(ui,/toolsOpen&&!guided\)scrollArea\.current\?\.scrollTo/);
+ assert.match(ui,/className="copilot-tool-description"\>\{detail\}/);
+ assert.match(css,/\.copilot-tools-panel\s*\{[^}]*position:absolute/);
+});

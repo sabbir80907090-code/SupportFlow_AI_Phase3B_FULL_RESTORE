@@ -23,7 +23,8 @@ const tasks: [BusinessTask,string,string][]=[
  ['ai-prompt','AI business instructions','AI-এর ব্যবসায়িক নির্দেশনা']
 ];
 const field='w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-2.5 text-base text-ink focus:border-brand outline-none';
-export function BusinessItems({items}:{items:BusinessItem[]}){
+export function BusinessItems({items,compact=false}:{items:BusinessItem[];compact?:boolean}){
+ if(compact)return <dl className="copilot-answer-grid">{items.map((i,index)=><div className={'copilot-answer-item'+(i.value.length>45||i.value.includes('\n')||i.label.length>48?' is-wide':'')} key={index}><dt>{i.label}</dt><dd>{i.value}</dd></div>)}</dl>;
  return <dl className="mt-2 divide-y divide-line rounded-xl border border-line bg-canvas px-3">{items.map((i,index)=><div className="py-2" key={index}><dt className="text-xs font-semibold text-subtle break-words">{i.label}</dt><dd className="whitespace-pre-wrap break-words text-sm">{i.value}</dd></div>)}</dl>;
 }
 export function CopilotBusinessTools({language,busy,onRun}:{language:'bn'|'en';busy:boolean;onRun:(input:BusinessInput,label:string)=>void}){
