@@ -204,13 +204,14 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-composer-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.1rem .45rem;max-width:44rem;margin:.35rem auto 0}
 .copilot-composer-footnote {display:flex;justify-content:center;align-items:flex-start;gap:.3rem;margin:0;color:hsl(var(--subtle));font-size:.7rem;line-height:1.4;text-align:center}
 @container copilot-compose (min-width: 560px){
- .copilot-composer-inner{grid-template-columns:auto minmax(0,1fr) auto auto;column-gap:.35rem;align-items:end}
+ .copilot-composer-inner{grid-template-columns:auto minmax(0,1fr) auto auto auto;column-gap:.3rem;align-items:end}
  .copilot-composer-toolbar,.copilot-composer-actions{display:contents}
  .copilot-composer-input{grid-row:1;grid-column:2}
  .copilot-composer-inner .copilot-tools-button{grid-row:1;grid-column:1;border-color:transparent}
- .copilot-composer-inner .copilot-model-anchor{grid-row:1;grid-column:3;margin:0;max-width:12rem}
+ .copilot-composer-inner .voice-typing-control{grid-row:1;grid-column:3}
+ .copilot-composer-inner .copilot-model-anchor{grid-row:1;grid-column:4;margin:0;max-width:12rem}
  .copilot-composer-inner .copilot-model-trigger{border-color:transparent;max-width:12rem}
- .copilot-composer-inner .copilot-send-button{grid-row:1;grid-column:4}
+ .copilot-composer-inner .copilot-send-button{grid-row:1;grid-column:5}
  .copilot-composer-inner .copilot-character-count{grid-row:2;grid-column:1/-1;text-align:right}
 }
 @media(min-width:880px){.copilot-example-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.copilot-example{align-items:flex-start;flex-direction:column;min-height:120px}.copilot-example>svg:last-child{display:none}}
@@ -327,7 +328,7 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .inbox-reply-actions[open]{display:flex;flex-wrap:wrap;align-items:center}.inbox-reply-actions[open] button{min-width:100px;border:1px solid hsl(var(--line))}
 .inbox-composer{flex-shrink:0;min-width:0;padding:.6rem .85rem max(.55rem,env(safe-area-inset-bottom));border-top:1px solid hsl(var(--line));background:hsl(var(--panel))}
 .inbox-composer-note{display:flex;align-items:center;gap:.4rem;color:hsl(var(--subtle));font-size:.73rem;line-height:1.4;padding:0 .25rem .45rem}
-.inbox-composer-form{display:flex;min-width:0;align-items:flex-end;gap:.55rem;padding:.35rem .45rem .35rem .65rem;border:1px solid hsl(var(--line));border-radius:22px;background:hsl(var(--canvas));transition:border-color .15s}
+.inbox-composer-form{position:relative;display:flex;min-width:0;align-items:flex-end;gap:.55rem;padding:.35rem .45rem .35rem .65rem;border:1px solid hsl(var(--line));border-radius:22px;background:hsl(var(--canvas));transition:border-color .15s}
 .inbox-composer-form:focus-within{border-color:hsl(var(--brand))}
 .inbox-composer-input{display:block;flex:1;min-width:0;min-height:44px;max-height:128px;resize:none;outline:none!important;background:transparent;padding:.7rem .2rem;color:hsl(var(--ink));font-size:1rem;line-height:1.45;overflow-y:auto}
 .inbox-send-button{display:grid;place-items:center;border-radius:50%;flex-shrink:0;width:44px;height:44px;background:hsl(var(--brand));color:#fff;transition:opacity .15s}
@@ -397,3 +398,18 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .settings-disclosure[open] > .settings-disclosure-summary .settings-chevron { transform: rotate(180deg); }
 .settings-disclosure[open] > .settings-disclosure-summary { @apply rounded-b-none border-b border-line; }
 .settings-disclosure-body { @apply min-w-0 p-4 sm:p-5; }
+
+
+/* Voice dictation: a small in-place microphone control for both composers. */
+.voice-typing-control{display:flex;flex:0 0 44px;min-width:44px;align-items:center}
+.voice-typing-trigger{display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;border-radius:50%;color:hsl(var(--subtle));border:1px solid hsl(var(--line));background:transparent}
+.voice-typing-trigger:hover,.voice-typing-trigger[aria-expanded=true]{color:hsl(var(--brand));background:hsl(var(--brand)/.09)}
+.voice-typing-trigger[aria-pressed=true]{color:white;background:#dc2626;border-color:#dc2626}
+.voice-typing-menu{position:absolute;bottom:calc(100% + .45rem);right:0;width:min(19rem,100%);max-height:45dvh;overflow:auto;overscroll-behavior:contain;z-index:22;background:hsl(var(--panel));color:hsl(var(--ink));border:1px solid hsl(var(--line));border-radius:14px;box-shadow:0 12px 36px #0004;padding:.8rem;transform-origin:bottom right;animation:copilot-menu-enter .14s ease-out}
+.voice-language-option{display:flex;align-items:center;gap:.6rem;width:100%;min-height:44px;border-radius:9px;margin-top:.35rem;padding:.55rem .65rem;background:hsl(var(--canvas));text-align:left;font-size:.9rem;font-weight:600}
+.voice-language-option:hover,.voice-language-option:focus-visible{color:hsl(var(--brand))}
+.voice-typing-status{margin:.25rem .35rem 0;color:hsl(var(--subtle));font-size:.75rem;line-height:1.4;overflow-wrap:anywhere}
+.copilot-composer>.voice-typing-status{max-width:44rem;margin-inline:auto}
+.voice-typing-status.is-listening{color:#dc2626}.dark .voice-typing-status.is-listening{color:#fca5a5}
+@media(max-width:420px){.inbox-composer-form{gap:.2rem;padding-inline:.35rem}.copilot-composer-actions{gap:.2rem}.copilot-model-trigger{max-width:min(160px,35vw)}.copilot-composer-toolbar{gap:.2rem}}
+@media(prefers-reduced-motion:reduce){.voice-typing-menu{animation:none}}

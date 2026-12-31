@@ -7,6 +7,7 @@ import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
 import {groupThreads,shouldSendOnEnter,initialCopilotThread,parseCopilotSession,shouldStartNewCopilotChat,latestExchangeScrollTop} from '@/lib/copilot-chat-ui';
 import {CopilotModelPicker,type CopilotChoice} from './copilot-model-picker';
+import {useVoiceTyping,VoiceTypingControl,VoiceTypingStatus} from './voice-typing';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
@@ -42,6 +43,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  const [renameId,setRenameId]=useState<string|null>(null),[renameTitle,setRenameTitle]=useState(''),[renameError,setRenameError]=useState(''),[renameBusy,setRenameBusy]=useState(false);
  const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(''),[toolsOpen,setToolsOpen]=useState(false),[modelOpen,setModelOpen]=useState(false),[copyStatus,setCopyStatus]=useState(''),[copiedIndex,setCopiedIndex]=useState<number|null>(null);
+ const voice=useVoiceTyping({value:command,onChange:setCommand,maxLength:1600,disabled:Boolean(busy)||historyBusy||renameBusy||confirming});
  const toolsPanel=useRef<HTMLDivElement>(null),toolsTrigger=useRef<HTMLButtonElement>(null);
  const historyPane=useRef<HTMLElement>(null),historyTrigger=useRef<HTMLButtonElement>(null),copilotRoot=useRef<HTMLElement>(null);
  const lastActivity=useRef(Date.now()),lastWrite=useRef(0);
@@ -216,7 +218,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  }
  async function run(request:Request,label:string){
   if(lock.current||!mayDiscard())return;
-  lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
+  voice.cancel();lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
   setModelOpen(false);setToolsOpen(false);setCopyStatus('');setCopiedIndex(null);setLastRequest({request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
   try{
    const data=await ask(request) as Preview;
@@ -230,6 +232,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   void run({action,language:noticeLanguage},label);
  }
  function clearConversation(focusComposer=true){
+  voice.cancel();
   cancelRename();setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setModelOpen(false);setToolsOpen(false);
   setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
  }
@@ -239,7 +242,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  }
  // A timer never discards local work or an unconfirmed action. The next
  // explicit prompt opens a new server thread; existing history stays untouched.
- const protectedWork=Boolean(command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||approvalUncertain||error||historyError);
+ const protectedWork=Boolean(voice.active||command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||approvalUncertain||error||historyError);
  useEffect(()=>{
   function checkIdle(){
    if(!shouldStartNewCopilotChat({now:Date.now(),lastActivityAt:lastActivity.current,hasChat:Boolean(threadId||turns.length),protectedWork:protectedWork||lock.current||Boolean(copilotRoot.current?.querySelector('dialog[open]'))}))return;
@@ -325,7 +328,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  return <section ref={copilotRoot} lang={language} className="copilot-section copilot-chat-shell" onPointerDownCapture={markActivity} onPointerMoveCapture={markActivity} onKeyDownCapture={markActivity} onInputCapture={markActivity} onWheelCapture={markActivity} onTouchMoveCapture={markActivity} onScrollCapture={markActivity}>
   <header className="copilot-chat-header">
    <div className="flex min-w-0 items-center gap-2.5">
-    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{if(renameBusy)return;cancelRename();setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
+    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{if(renameBusy)return;voice.cancel();cancelRename();setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
     <span className="copilot-brand-mark"><Sparkles size={19}/></span>
     <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight">BartaCare Copilot</p></div>
    </div>
@@ -371,7 +374,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
        <h4>{tr('How can I help you today?','আজ কীভাবে সাহায্য করতে পারি?')}</h4>
        <p className="copilot-empty-description">{tr('Ask about orders, products, customers or business reports. I’ll help you find verified answers.','অর্ডার, পণ্য, কাস্টমার বা ব্যবসার রিপোর্ট সম্পর্কে প্রশ্ন করুন। যাচাইকৃত তথ্য দিয়ে সাহায্য করব।')}</p>
        <div className="copilot-example-grid" aria-label={tr('Suggested read-only questions','শুধু তথ্য দেখার উদাহরণ')}>
-        {examples.map(({text,label,icon:Icon})=><button type="button" key={text} disabled={disabled} className="copilot-example" onClick={()=>{setCommand(text);composer.current?.focus();}}><Icon size={19} className="text-brand"/><span className="text-left"><strong className="block text-sm font-semibold">{label}</strong><span className="block text-xs text-subtle">{text}</span></span><ArrowRight size={15} className="ml-auto shrink-0 text-subtle"/></button>)}
+        {examples.map(({text,label,icon:Icon})=><button type="button" key={text} disabled={disabled||voice.active} className="copilot-example" onClick={()=>{setCommand(text);composer.current?.focus();}}><Icon size={19} className="text-brand"/><span className="text-left"><strong className="block text-sm font-semibold">{label}</strong><span className="block text-xs text-subtle">{text}</span></span><ArrowRight size={15} className="ml-auto shrink-0 text-subtle"/></button>)}
        </div>
       </div>}
       {historyBusy&&!turns.length&&<div className="copilot-empty-state" role="status"><LoaderCircle size={26} className="animate-spin text-brand"/><p className="text-sm text-subtle">{tr('Opening your workspace chat…','ব্যবসার চ্যাট খুলছি…')}</p></div>}
@@ -439,12 +442,13 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
     </form>}
 
       </div>}
-     <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();if(command.trim()&&!disabled)void run({action:'preview',command,stockContext,readContext},command);}}>
+     <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();if(command.trim()&&!disabled&&!voice.isActive())void run({action:'preview',command,stockContext,readContext},command);}}>
       <label htmlFor="copilot-command" className="sr-only">{tr('Ask AI Copilot','AI-কে নির্দেশ দিন')}</label>
-      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&command.trim())e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
-      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||!command.trim()}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
+      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&!voice.isActive()&&command.trim())e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
+      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled||voice.active} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><VoiceTypingControl voice={voice} disabled={disabled||confirming} language={language} onOpen={()=>{setToolsOpen(false);setGuided(false);setModelOpen(false);}}/><CopilotModelPicker language={language} value={modelChoice} disabled={disabled||voice.active} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||voice.active||!command.trim()}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
      </form>
      </div>
+     <VoiceTypingStatus voice={voice} language={language}/>
      <div className="copilot-composer-meta">
       {(readContext||restoredContext)&&<p className="copilot-context-chip" role="status"><CheckCircle2 size={14}/>{tr('Conversation context active','কথোপকথনের প্রসঙ্গ সক্রিয়')}</p>}
      <p className="copilot-composer-footnote"><ShieldCheck size={13} className="shrink-0"/>{tr('Your AI provider may process prompts. Never enter secrets. Actions require approval.','AI প্রোভাইডার নির্দেশ প্রক্রিয়া করতে পারে। গোপন তথ্য লিখবেন না। কাজে অনুমোদন লাগবে।')}</p>
