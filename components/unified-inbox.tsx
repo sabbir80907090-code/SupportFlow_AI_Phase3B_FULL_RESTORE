@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {getSupabase} from '@/lib/supabase';
+import {useVoiceTyping,VoiceTypingControl,VoiceTypingStatus} from './voice-typing';
 import {INBOX_MEDIA_ACCEPT,INBOX_MEDIA_BUCKET,INBOX_MEDIA_CAPTION_LIMIT,cleanMediaName,inboxMediaPath,inspectInboxMedia,isDuplicateMediaUpload,type InboxMediaFormat} from '@/lib/inbox-media';
 import {needsReply,needsAttention,waitMinutes,sortByPriority,matchesInboxQueue,type InboxQueue} from '@/lib/inbox-priority';
 import {MessageCircle,RefreshCw,Search,Send,Pause,Play,Inbox,ChevronLeft,AlertCircle,MoreHorizontal,Trash2,SlidersHorizontal,X,ChevronRight,CheckCircle2,Bot,UserRound,Copy,Paperclip,Image as ImageIcon,Video} from 'lucide-react';
@@ -252,7 +253,8 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
   return()=>{live=false;};
  },[businessId,conversation.id,conversation.channel,canReply,tick]);
  const captionLimit=attachment?INBOX_MEDIA_CAPTION_LIMIT:conversation.channel==='messenger'?2000:4096;
- const canSend=canReply&&!busy&&!checkingFile&&draft.length<=captionLimit&&(attachment?mediaAvailable:!!draft.trim());
+ const voice=useVoiceTyping({value:draft,onChange:editDraft,maxLength:captionLimit,disabled:!canReply||busy||checkingFile||!!deletingId});
+ const canSend=canReply&&!busy&&!checkingFile&&!voice.active&&draft.length<=captionLimit&&(attachment?mediaAvailable:!!draft.trim());
  async function chooseAttachment(file:File){
   if(!mediaAvailable||!canReply||busy||checkingFile)return;
   setCheckingFile(true);setError('');setNotice('');
@@ -267,7 +269,7 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
  const handleLabel=priorityReady?(assignedElsewhere?(role==='agent'?'Assigned to teammate':'Take over chat'):conversation.ai_paused&&conversation.assigned_to===userId?'Resume AI':'Take chat'):(conversation.ai_paused?'Resume AI':'Pause AI');
  const isResuming=handleLabel==='Resume AI';
  async function send(e:React.FormEvent){
-  e.preventDefault();const db=getSupabase();if(!db||locked.current||!canSend||!requestId)return;
+  e.preventDefault();const db=getSupabase();if(!db||locked.current||voice.isActive()||!canSend||!requestId)return;
   locked.current=true;setBusy(true);setSending(true);setNotice('');setError('');
   if(attachment)onMediaSending(true);
   try{
@@ -340,10 +342,12 @@ function Thread({conversation,businessId,tick,role,userId,priorityReady,refresh,
    {attachment&&draft.length>captionLimit&&<p role="status" className="mb-2 text-xs text-rose-500">Shorten the caption to 1,024 characters, or remove the attachment.</p>}
    <input ref={fileInput} type="file" accept={INBOX_MEDIA_ACCEPT} className="hidden" aria-label="Choose photo or video" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void chooseAttachment(file);}}/>
    <form onSubmit={send} className="inbox-composer-form">
-    <button type="button" aria-label="Attach photo or video" title={conversation.channel!=='telegram'?'Photo/video attachments: Telegram only':mediaAvailable?'Attach JPG, PNG or MP4':'Attachments unavailable for this chat'} disabled={!mediaAvailable||busy||checkingFile||!!attachment} onClick={()=>fileInput.current?.click()} className="inbox-icon-button !min-w-11 disabled:opacity-40"><Paperclip size={20}/></button>
+    <button type="button" aria-label="Attach photo or video" title={conversation.channel!=='telegram'?'Photo/video attachments: Telegram only':mediaAvailable?'Attach JPG, PNG or MP4':'Attachments unavailable for this chat'} disabled={!mediaAvailable||busy||checkingFile||!!attachment||voice.active} onClick={()=>fileInput.current?.click()} className="inbox-icon-button !min-w-11 disabled:opacity-40"><Paperclip size={20}/></button>
     <textarea ref={composerRef} aria-label="Reply" required={!attachment} maxLength={captionLimit} rows={1} disabled={busy||!canReply} value={draft} onChange={e=>editDraft(e.target.value)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={canReply?(attachment?'Add a caption (optional)…':'Write a reply…'):'Reply unavailable'} className="inbox-composer-input"/>
+    <VoiceTypingControl voice={voice} disabled={!canReply||busy||checkingFile||!!deletingId}/>
     <button type="submit" aria-label={uploading?'Uploading attachment':sending?'Queueing reply':attachment?'Send attachment':'Send reply'} disabled={!canSend} className="inbox-send-button !flex !w-auto min-w-11 gap-1.5 px-3 font-semibold"><Send size={17}/><span className="hidden text-xs min-[360px]:inline">{uploading?'Uploading…':sending?'Queueing…':'Send'}</span></button>
    </form>
+   <VoiceTypingStatus voice={voice}/>
    <div className="inbox-composer-footer"><span>{uploading?'Uploading attachment…':checkingFile?'Checking file…':draft.trim()||attachment?'Draft kept for this Inbox session':<span className="hidden md:inline">Ctrl/⌘ + Enter to send</span>}</span>{(draft.length>0||attachment)&&<span>{draft.length}/{captionLimit}</span>}</div>
    <p className="px-1 pt-0.5 text-[11px] text-subtle">{mediaAvailable?'Telegram only · JPG/PNG ≤5 MB · MP4 ≤20 MB':conversation.channel==='telegram'?'Attachments unavailable for this chat.':'Photo/video: Telegram only'}</p>
   </div>
