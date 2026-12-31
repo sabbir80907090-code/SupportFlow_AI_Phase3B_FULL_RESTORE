@@ -12,13 +12,20 @@ test('settings uses a single focused workspace view, with direct device notifica
  assert.match(settings,/<CourierConnections /);
  assert.match(settings,/Workspace access/);
 });
-test('management sections default to collapsed native disclosure and retain role restrictions',()=>{
+test('management sections navigate to dedicated Settings pages and retain role restrictions',()=>{
  const team=source('../components/team-invitations.tsx'),couriers=source('../components/courier-connections.tsx');
+ const settings=source('../components/workspace-settings.tsx');
  for(const code of [team,couriers]){
-  assert.match(code,/<details className="settings-disclosure/);
-  assert.match(code,/<summary className="settings-disclosure-summary/);
-  assert.doesNotMatch(code,/<details[^>]*\bopen=/);
+  assert.match(code,/if\(onOpen\)return <button/);
+  assert.match(code,/onClick=\{onOpen\}/);
+  assert.match(code,/<section className="settings-detail-panel"/);
+  assert.doesNotMatch(code,/<details className="settings-disclosure/);
  }
+ assert.match(settings,/section==='team'&&<TeamInvitations /);
+ assert.match(settings,/section==='courier'&&<CourierConnections /);
+ assert.match(settings,/onOpen=\{\(\)=>openSection\('team'\)\}/);
+ assert.match(settings,/onOpen=\{\(\)=>openSection\('courier'\)\}/);
+ assert.match(settings,/Back to Settings/);
  assert.match(team,/role==='owner'&&<form onSubmit=\{invite\}/);
  assert.match(team,/role!=='owner'&&role!=='admin'/);
  assert.match(couriers,/!canManage/);
