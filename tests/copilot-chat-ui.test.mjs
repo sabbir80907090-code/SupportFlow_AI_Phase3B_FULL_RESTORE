@@ -110,3 +110,12 @@ test('tools menu is beside the composer, not prepended to conversation history',
  assert.match(ui,/className="copilot-tool-description"\>\{detail\}/);
  assert.match(css,/\.copilot-tools-panel\s*\{[^}]*position:absolute/);
 });
+test('compact composer grows from one row and uses a centered reading column',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.match(ui,/id="copilot-command"[^>]*rows=\{1\}/);
+ assert.match(ui,/Math\.max\(44,el\.scrollHeight\)/);
+ assert.match(css,/\.copilot-thread-content\s*\{[^}]*max-width:48rem/);
+ assert.match(css,/@container copilot-compose \(min-width: 560px\)/);
+ assert.match(css,/\.copilot-composer-inner\s*\{[^}]*display:grid/);
+});

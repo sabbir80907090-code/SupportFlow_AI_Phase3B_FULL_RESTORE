@@ -5,7 +5,7 @@ import {resolveReadFollowUp} from './copilot-smart-read';
 import {READ_TASKS,type BusinessInput} from './copilot-business-commands';
 
 type Actor={businessId:string;userId:string;secret:string};
-type Context=Actor&{userDb:SupabaseClient;database:SupabaseClient};
+type Context=Actor&{userDb:SupabaseClient;database:SupabaseClient;role:unknown};
 type Snapshot={reply:string;items:{label:string;value:string}[];anchor:BusinessInput|null};
 export const HISTORY_PAGE=40;
 const CONTEXT_WINDOW=12;
@@ -65,10 +65,32 @@ export function historyFollowUp(raw:string,previous:BusinessInput|null):Business
  if(previous.task==='order-status'&&/^(?:(?:what is )?(?:its|that order's) status|(?:ওই|সেই|এই) অর্ডারের স্ট্যাটাস(?: কী| কি| কত)?|(?:ওটার|এটার) স্ট্যাটাস(?: কী| কি)?)$/.test(s))return {...previous,language:/[\u0980-\u09ff]/.test(raw)?'bn':'en'};
  return null;
 }
+// Chat history is shared inside a business. Owners/admins may manage all its
+// titles; moderators may rename only threads they created. No message or date changes.
+export function canRenameThread(ctx:{userId:string;role:unknown},creator:string){
+ return ctx.role==='owner'||ctx.role==='admin'||(ctx.role==='agent'&&ctx.userId===creator);
+}
+export function validHistoryTitle(value:unknown):string|null{
+ if(typeof value!=='string'||/[\u0000-\u001f\u007f-\u009f]/.test(value))return null;
+ const title=value.trim();
+ return title&&title.length<=120&&redact(title,120)===title?title:null;
+}
+export async function renameThread(ctx:Context,threadId:string,previousTitle:string,titleInput:unknown){
+ const title=validHistoryTitle(titleInput);
+ if(!title||!UUID.test(threadId)||typeof previousTitle!=='string'||previousTitle.length>240||!['owner','admin','agent'].includes(String(ctx.role)))return null;
+ // The service write is always scoped by the verified business and exact thread;
+ // moderators additionally need creator ownership. Conditional old-title match
+ // avoids silently overwriting another staff member's concurrent rename.
+ let q=ctx.database.from('copilot_threads').update({title}).eq('business_id',ctx.businessId).eq('id',threadId).eq('title',previousTitle);
+ if(ctx.role==='agent')q=q.eq('created_by',ctx.userId);
+ const {data,error}=await q.select('id,title').maybeSingle();
+ if(error)throw Error('Chat title could not be saved.');
+ return data;
+}
 export async function listThreads(ctx:Context,offset=0){
  const {data,error}=await ctx.userDb.from('copilot_threads').select('id,title,created_at,updated_at,created_by').eq('business_id',ctx.businessId).order('updated_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+HISTORY_PAGE);
  if(error||!data)throw Error('Chat history unavailable.');
- return {threads:data.slice(0,HISTORY_PAGE),more:data.length>HISTORY_PAGE};
+ return {threads:data.slice(0,HISTORY_PAGE).map(t=>({...t,canRename:canRenameThread(ctx,t.created_by)})),more:data.length>HISTORY_PAGE};
 }
 export async function openThread(ctx:Context,threadId:string,before?:number){
  if(!UUID.test(threadId))return null;

@@ -13,8 +13,8 @@ test('catalogue is the default view with three distinct inline tools',()=>{
  assert.doesNotMatch(code,/ResponsiveFormDialog/);
 });
 test('selection has a visible tap control and confirmed delete remains guarded',()=>{
- assert.match(code,/Select products/);
- assert.match(code,/selectionMode&&<div/);
+ assert.match(code,/aria-label="Product selection"/);
+ assert.match(code,/canEdit&&<label[^>]*>\s*<input type="checkbox"[^>]*aria-label=\{`Select \${p.name}`\}/);
  assert.match(code,/Select all shown/);
  assert.match(code,/deleteDialogOpen=canEdit&&deletePending!==null/);
  assert.match(code,/Delete selected/);
@@ -60,4 +60,21 @@ test('search stays visible while advanced filters start collapsed, mobile has co
  assert.match(page,/tab!==\x27Settings\x27&&tab!==\x27Products\x27/);
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
  assert.match(css,/\.responsive-products td\[data-label="Actions"\]\s*\{[^}]*justify-self:end/);
+});
+
+test('each editable product exposes an overflow delete action without changing the confirmed, workspace-scoped mutation',()=>{
+ assert.match(code,/aria-label=\{`More actions for \${p.name}\x60\}/);
+ assert.match(code,/<MoreHorizontal/);
+ assert.match(code,/aria-expanded=\{rowMenu\?\.id===p.id\}/);
+ assert.match(code,/setDeletePending\(\[menuProduct\]\)/);
+ assert.match(code,/onClick=\{\(\)=>void removeProducts\(deletePending\)\}/);
+ assert.match(code,/\.delete\(\)\.eq\('business_id',businessId\)\.in\('id',ids\)/);
+ assert.match(code,/This action cannot be undone/);
+ assert.match(code,/Website-synced products may reappear/);
+});
+test('select-all only selects the displayed rows, and bulk confirmation snapshots the selected visible products',()=>{
+ assert.match(code,/new Set\(visible.map\(p=>p.id\)\)/);
+ assert.match(code,/const selected=visible.filter\(p=>selectedIds.has\(p.id\)\)/);
+ assert.match(code,/setDeletePending\(\[...selected\]\)/);
+ assert.match(code,/latest 500 loaded/);
 });

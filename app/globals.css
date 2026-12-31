@@ -128,6 +128,15 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-history-list {flex:1;min-height:0;overflow:auto;display:grid;align-content:start;gap:.75rem;scrollbar-width:thin}
 .copilot-history-heading {font-size:.7rem;color:hsl(var(--subtle));font-weight:700;padding:.2rem .55rem}
 .copilot-history-item {display:flex;align-items:center;width:100%;gap:.6rem;min-height:48px;text-align:left;padding:.65rem .6rem;border:1px solid transparent;border-radius:10px;color:hsl(var(--ink));font-size:.92rem;transition:background .15s}
+ .copilot-history-entry{display:flex;align-items:center;gap:.15rem;min-width:0;border-radius:10px}
+.copilot-history-entry .copilot-history-item{flex:1;width:auto;min-width:0}
+.copilot-history-edit{display:grid;place-items:center;flex:0 0 44px;min-height:44px;border-radius:9px;color:hsl(var(--subtle))}
+.copilot-history-edit:hover,.copilot-history-edit:focus-visible{background:hsl(var(--panel));color:hsl(var(--brand))}
+.copilot-history-rename{width:100%;min-width:0;border:1px solid hsl(var(--brand)/.45);border-radius:10px;padding:.45rem;display:grid;gap:.35rem}
+.copilot-history-rename input{width:100%;min-width:0;padding:.55rem;border-radius:7px;background:hsl(var(--panel));border:1px solid hsl(var(--line));font-size:.875rem;color:hsl(var(--ink))}
+.copilot-rename-save,.copilot-rename-cancel{padding:.4rem .65rem;border-radius:8px;min-height:40px;font-size:.8rem;font-weight:600}
+.copilot-rename-save{background:hsl(var(--brand));color:hsl(var(--panel))}
+.copilot-rename-cancel{color:hsl(var(--subtle))}
 .copilot-history-item:hover {background:hsl(var(--panel))}
 .copilot-history-item.is-current {background:hsl(var(--brand)/.11);color:hsl(var(--brand));border-color:hsl(var(--brand)/.16);font-weight:600}
 .copilot-more-chats {min-height:44px;display:flex;align-items:center;justify-content:center;gap:.4rem;padding:.5rem;color:hsl(var(--brand));font-size:.78rem;font-weight:600}
@@ -135,7 +144,7 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-conversation {display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}
 .copilot-history-error {margin:.5rem auto 0;width:calc(100% - 2rem);max-width:48rem;flex-shrink:0;border:1px solid #d9770630;border-radius:10px;background:#d9770610;padding:.55rem .7rem;font-size:.75rem;color:hsl(var(--ink))}
 .copilot-scroll {min-height:0;min-width:0;flex:1;overflow-y:auto;scrollbar-width:thin;overscroll-behavior-y:contain}
-.copilot-thread-content {width:100%;max-width:72rem;min-width:0;margin-inline:auto;padding:1.5rem clamp(.85rem,3vw,2.5rem);min-height:100%;display:flex;flex-direction:column;gap:1.3rem}
+.copilot-thread-content {width:100%;max-width:48rem;min-width:0;margin-inline:auto;padding:1.25rem clamp(.85rem,2.4vw,1.5rem);min-height:100%;display:flex;flex-direction:column;gap:1.3rem}
 .copilot-empty-state {display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:.85rem;flex:1;padding:clamp(1.1rem,4vh,3rem) 0}
 .copilot-hero-mark {display:grid;place-items:center;height:68px;width:68px;background:linear-gradient(145deg,hsl(var(--brand)/.18),hsl(var(--brand)/.05));border:1px solid hsl(var(--brand)/.20);color:hsl(var(--brand));border-radius:22px;margin-bottom:.25rem}
 .copilot-empty-state h4 {font-size:clamp(1.45rem,3vw,2rem);line-height:1.25;font-weight:750;letter-spacing:-.035em;color:hsl(var(--ink))}
@@ -152,35 +161,35 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-quick-tool {display:flex;align-items:center;gap:.65rem;min-height:52px;padding:.55rem .6rem;text-align:left;border-radius:9px;width:100%}
 .copilot-quick-tool:hover,.copilot-quick-tool:focus-visible {background:hsl(var(--canvas));color:hsl(var(--brand))}
 .copilot-tool-description {display:block;font-size:.75rem;line-height:1.4;color:hsl(var(--subtle));margin-top:.15rem}
-.copilot-composer-anchor{position:relative;width:100%;max-width:46rem;margin:auto}
+.copilot-composer-anchor{position:relative;width:100%;max-width:44rem;margin:auto;container:copilot-compose / inline-size}
 @keyframes copilot-menu-enter {from{opacity:0;transform:translateY(4px) scale(.98)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.copilot-tools-panel,.copilot-model-menu{animation:none!important}}
-.copilot-message-log {display:flex;flex-direction:column;gap:1.75rem}
+.copilot-message-log {display:flex;flex-direction:column;gap:1.5rem}
 .copilot-message-row {display:flex;min-width:0;gap:.65rem;align-items:flex-start}
 .copilot-message-row.is-user {justify-content:flex-end}
 .copilot-message-row.is-assistant {justify-content:flex-start}
 .copilot-message-avatar {width:34px;height:34px;border-radius:11px;margin-top:.1rem}
-.copilot-message-body {min-width:0;overflow-wrap:anywhere;font-size:1rem;line-height:1.75;color:hsl(var(--ink))}
-.copilot-message-row.is-assistant .copilot-message-body {max-width:min(calc(100% - 44px),46rem);width:100%;padding:.15rem 0}
-.copilot-message-row.is-user .copilot-message-body {max-width:min(84%,38rem);background:hsl(var(--brand)/.13);border:1px solid hsl(var(--brand)/.24);border-radius:18px 18px 5px 18px;padding:.8rem 1rem}
+.copilot-message-body {min-width:0;overflow-wrap:anywhere;font-size:1.0625rem;line-height:1.7;color:hsl(var(--ink));font-family:system-ui,"Noto Sans Bengali",Arial,sans-serif}
+.copilot-message-row.is-assistant .copilot-message-body {max-width:calc(100% - 44px);width:100%;padding:.15rem 0}
+.copilot-message-row.is-user .copilot-message-body {max-width:min(84%,32rem);background:hsl(var(--brand)/.10);border:1px solid hsl(var(--brand)/.20);border-radius:16px 16px 5px 16px;padding:.65rem .9rem}
 .copilot-message-label {margin-bottom:.3rem;color:hsl(var(--subtle));font-size:.75rem;font-weight:700;line-height:1.4}
 .copilot-message-row.is-user .copilot-message-label {text-align:right;color:hsl(var(--ink))}
-.copilot-answer-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin-top:.85rem}
-.copilot-answer-item {min-width:0;border:1px solid hsl(var(--line));border-radius:12px;background:hsl(var(--canvas));padding:.65rem .8rem;overflow-wrap:anywhere}
+.copilot-answer-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1.1rem;margin-top:.75rem;border-top:1px solid hsl(var(--line))}
+.copilot-answer-item {min-width:0;border-bottom:1px solid hsl(var(--line));padding:.55rem 0;overflow-wrap:anywhere}
 .copilot-answer-item.is-wide,.copilot-answer-item:only-child {grid-column:1/-1}
-.copilot-answer-item dt {font-size:.75rem;font-weight:600;color:hsl(var(--subtle));line-height:1.45}
-.copilot-answer-item dd {margin-top:.25rem;font-size:.95rem;font-weight:600;white-space:pre-wrap;line-height:1.5;font-variant-numeric:tabular-nums}
-@media(max-width:480px){.copilot-answer-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}.copilot-answer-item{padding:.55rem .7rem}.copilot-message-row.is-user .copilot-message-body{max-width:90%}}
+.copilot-answer-item dt {font-size:.8125rem;font-weight:600;color:hsl(var(--subtle));line-height:1.45}
+.copilot-answer-item dd {margin-top:.15rem;font-size:.95rem;font-weight:600;white-space:pre-wrap;line-height:1.5;font-variant-numeric:tabular-nums}
+@media(max-width:480px){.copilot-answer-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}.copilot-answer-item{padding:.5rem 0}.copilot-message-row.is-user .copilot-message-body{max-width:90%}}
 .copilot-copy-button {display:inline-grid;place-items:center;min-height:40px;min-width:40px;border-radius:9px;color:hsl(var(--subtle));margin-top:.35rem}
 .copilot-thinking {display:flex;align-items:center;gap:.7rem;color:hsl(var(--subtle));font-size:.85rem}
 .copilot-thinking-dot {width:7px;height:7px;border-radius:50%;background:hsl(var(--brand));animation:copilot-pulse 1.4s ease-in-out infinite}
 @keyframes copilot-pulse {0%,100%{opacity:.38}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce) {.copilot-thinking-dot{animation:none}}
 .copilot-composer {position:relative;z-index:6;flex-shrink:0;min-width:0;background:hsl(var(--panel));padding:.45rem clamp(.7rem,3vw,2rem) max(.6rem,env(safe-area-inset-bottom));}
-.copilot-composer-inner {width:100%;max-width:46rem;margin:auto;border-radius:22px;border:1px solid hsl(var(--line));background:hsl(var(--panel));box-shadow:0 4px 24px hsl(var(--ink)/.07);padding:.65rem .75rem .5rem;transition:border-color .15s}
+.copilot-composer-inner {display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:.15rem;width:100%;margin:auto;border-radius:17px;border:1px solid hsl(var(--line));background:hsl(var(--canvas));box-shadow:0 3px 12px hsl(var(--ink)/.05);padding:.3rem .4rem;transition:border-color .15s}
 .copilot-composer-inner:focus-within {border-color:hsl(var(--brand)/.5)}
-.copilot-context-chip {display:flex;align-items:center;gap:.35rem;color:hsl(var(--brand));font-size:.7rem;font-weight:600;padding:.15rem .4rem}
-.copilot-composer-input {display:block;width:100%;min-height:52px;max-height:144px;padding:.6rem .4rem .25rem;resize:none;background:transparent;border:0;outline:none!important;font-size:1rem;line-height:1.5;color:hsl(var(--ink));}
+.copilot-context-chip {display:flex;align-items:center;gap:.35rem;color:hsl(var(--brand));font-size:.7rem;font-weight:600;padding:.1rem .25rem}
+.copilot-composer-input {display:block;width:100%;min-width:0;min-height:44px;max-height:144px;padding:.6rem .55rem;resize:none;background:transparent;border:0;outline:none!important;font-size:1rem;line-height:1.5;color:hsl(var(--ink));}
 .copilot-composer-input::placeholder{color:hsl(var(--subtle))}
 .copilot-composer-toolbar {position:relative;display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .copilot-composer-actions{display:flex;flex:1;min-width:0;align-items:center;gap:.45rem}
@@ -192,10 +201,21 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-send-button {display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;border-radius:50%;background:hsl(var(--ink));color:hsl(var(--panel));transition:opacity .15s,transform .15s}
 .copilot-send-button:hover:not(:disabled){transform:translateY(-1px);opacity:.92}
 .copilot-send-button:disabled{background:hsl(var(--canvas));color:hsl(var(--subtle));opacity:.8}
-.copilot-composer-footnote {display:flex;justify-content:center;align-items:flex-start;gap:.3rem;margin:.5rem auto 0;max-width:46rem;color:hsl(var(--subtle));font-size:.68rem;line-height:1.3;text-align:center}
+.copilot-composer-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.1rem .45rem;max-width:44rem;margin:.35rem auto 0}
+.copilot-composer-footnote {display:flex;justify-content:center;align-items:flex-start;gap:.3rem;margin:0;color:hsl(var(--subtle));font-size:.7rem;line-height:1.4;text-align:center}
+@container copilot-compose (min-width: 560px){
+ .copilot-composer-inner{grid-template-columns:auto minmax(0,1fr) auto auto;column-gap:.35rem;align-items:end}
+ .copilot-composer-toolbar,.copilot-composer-actions{display:contents}
+ .copilot-composer-input{grid-row:1;grid-column:2}
+ .copilot-composer-inner .copilot-tools-button{grid-row:1;grid-column:1;border-color:transparent}
+ .copilot-composer-inner .copilot-model-anchor{grid-row:1;grid-column:3;margin:0;max-width:12rem}
+ .copilot-composer-inner .copilot-model-trigger{border-color:transparent;max-width:12rem}
+ .copilot-composer-inner .copilot-send-button{grid-row:1;grid-column:4}
+ .copilot-composer-inner .copilot-character-count{grid-row:2;grid-column:1/-1;text-align:right}
+}
 @media(min-width:880px){.copilot-example-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.copilot-example{align-items:flex-start;flex-direction:column;min-height:120px}.copilot-example>svg:last-child{display:none}}
 
-@media(max-width:767px){.copilot-content{padding:.35rem!important}.copilot-chat-shell{border-radius:12px}.copilot-chat-header{padding:.45rem .55rem}.copilot-brand-mark{width:32px;height:32px;border-radius:9px}.copilot-thread-content{padding:1rem .75rem}.copilot-message-row{gap:.5rem}.copilot-message-avatar{width:29px;height:29px;border-radius:9px}.copilot-message-row.is-assistant .copilot-message-body{max-width:calc(100% - 37px)}.copilot-empty-state{gap:.65rem;padding:1rem 0}.copilot-hero-mark{height:52px;width:52px;border-radius:16px}.copilot-composer{padding:.4rem .6rem max(.55rem,env(safe-area-inset-bottom))}.copilot-example{min-height:52px;padding:.65rem}.copilot-history-note{font-size:.65rem;line-height:1.1rem;padding:.4rem .1rem 0}.copilot-message-body{font-size:.95rem}.copilot-composer-footnote{font-size:.64rem}}
+@media(max-width:767px){.copilot-content{padding:.35rem!important}.copilot-chat-shell{border-radius:12px}.copilot-chat-header{padding:.45rem .55rem}.copilot-brand-mark{width:32px;height:32px;border-radius:9px}.copilot-thread-content{padding:1rem .75rem}.copilot-message-row{gap:.5rem}.copilot-message-avatar{width:29px;height:29px;border-radius:9px}.copilot-message-row.is-assistant .copilot-message-body{max-width:calc(100% - 37px)}.copilot-empty-state{gap:.65rem;padding:1rem 0}.copilot-hero-mark{height:52px;width:52px;border-radius:16px}.copilot-composer{padding:.4rem .6rem max(.55rem,env(safe-area-inset-bottom))}.copilot-example{min-height:52px;padding:.65rem}.copilot-history-note{font-size:.65rem;line-height:1.1rem;padding:.4rem .1rem 0}.copilot-message-body{font-size:1rem}.copilot-composer-footnote{font-size:.64rem}}
 @media(max-width:767px) and (max-height:620px){.copilot-chat-shell,.copilot-chat-layout,.copilot-conversation{flex:none;min-height:0;overflow:visible}.copilot-scroll{overflow:visible}.copilot-thread-content{min-height:0}.copilot-composer{position:sticky;bottom:0;z-index:5;border-top:1px solid hsl(var(--line))}}
 /* Model selector: compact, non-modal list next to the composer control. */
 .copilot-model-anchor{display:flex;min-width:0;margin-left:auto;flex:0 1 auto}

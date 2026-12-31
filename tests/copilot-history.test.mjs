@@ -71,3 +71,35 @@ test('a reopened long thread restores the latest verified read even after dozens
  assert.equal(await openThread({...ctx,businessId:B},T),null);
  const older=await openThread(ctx,T,h.turns[0].id);assert.equal(older.turns.at(-1).id,h.turns[0].id-1);
 });
+
+test('rename validates titles and limits mutations to the authorized workspace and own moderator threads',async()=>{
+ const {renameThread,validHistoryTitle,canRenameThread}=load('copilot-history');
+ const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',B='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',T='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ assert.equal(validHistoryTitle('  বিক্রির রিপোর্ট  '),'বিক্রির রিপোর্ট');
+ for(const bad of ['', '    ', 'two\nlines', 'x'.repeat(121), 'API key: sk-abcdefghijklmnop', 42])assert.equal(validHistoryTitle(bad),null);
+ assert.equal(canRenameThread({userId:'u',role:'agent'},'u'),true);
+ assert.equal(canRenameThread({userId:'u',role:'agent'},'other'),false);
+ assert.equal(canRenameThread({userId:'u',role:'owner'},'other'),true);
+ assert.equal(canRenameThread({userId:'u',role:'admin'},'other'),true);
+ assert.equal(canRenameThread({userId:'u',role:'guest'},'u'),false);
+ const rows=[{id:T,business_id:A,created_by:'creator',title:'Old',updated_at:'unchanged'}];
+ let calls=0;
+ const db={from(table){assert.equal(table,'copilot_threads');let matches=rows;let patch;const q={update(v){calls++;patch=v;assert.deepEqual(Object.keys(v),['title']);return q},eq(k,v){matches=matches.filter(r=>r[k]===v);return q},select(){return q},async maybeSingle(){const row=matches[0];if(row)Object.assign(row,patch);return {data:row??null,error:null}}};return q}};
+ const ctx={businessId:A,userId:'creator',role:'agent',database:db};
+ assert.equal(await renameThread({...ctx,businessId:B},T,'Old','Foreign'),null);
+ assert.equal(await renameThread({...ctx,userId:'other'},T,'Old','Forbidden'),null);
+ assert.equal(await renameThread({...ctx,role:'guest'},T,'Old','Forbidden'),null);
+ assert.equal((await renameThread(ctx,T,'Old','New')).title,'New');
+ assert.equal(await renameThread(ctx,T,'Old','Stale'),null);
+ assert.equal((await renameThread({...ctx,role:'admin',userId:'other'},T,'New','Final')).title,'Final');
+ assert.equal(rows[0].updated_at,'unchanged');
+ assert.equal(calls,5);
+});
+test('rename uses an explicit action, not chat dispatch or history append',()=>{
+ const api=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ assert.ok(api.indexOf("input.action==='history-rename'")<api.indexOf('const persistent='));
+ assert.match(ui,/action:'history-rename'/);
+ assert.match(ui,/thread\.canRename|t\.canRename/);
+ assert.match(ui,/Rename chat/);
+});
