@@ -8,7 +8,7 @@ import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copi
 import {interpretCommand} from '@/lib/admin-copilot-provider';
 import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation} from '@/lib/copilot-smart-read';
 import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
-import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor} from '@/lib/copilot-history';
+import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor,renameThread,validHistoryTitle} from '@/lib/copilot-history';
 import {canChooseCopilotModel,signModelSelection,readModelSelection,rankCopilotChoices,type ModelSelection} from '@/lib/copilot-model-selection';
 import {discoverAiModels,type AiProvider} from '@/lib/support-ai-model-discovery';
 import {decryptChannelCredential} from '@/lib/support-channel-credentials';
@@ -271,6 +271,14 @@ export async function POST(req:NextRequest){
    const offset=input.offset??0;
    if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)return fail('Invalid history page.');
    try{return NextResponse.json(await listThreads(ctx,offset),{headers});}catch{return fail('Chat history unavailable.',503);}
+  }
+  if(input.action==='history-rename'){
+   if(typeof input.threadId!=='string'||!UUID.test(input.threadId)||typeof input.previousTitle!=='string'||input.previousTitle.length>240||!validHistoryTitle(input.title))return fail('Enter a title of 1–120 characters without private contact details or secrets.');
+   try{
+    const thread=await renameThread(ctx,input.threadId,input.previousTitle,input.title);
+    if(!thread)return fail('Chat unavailable, permission changed, or its title was already updated. Refresh the page and try again.',409);
+    return NextResponse.json({thread},{headers});
+   }catch{return fail('Chat title could not be saved. Try again.',503);}
   }
   if(input.action==='history-open'){
    const before=input.before;

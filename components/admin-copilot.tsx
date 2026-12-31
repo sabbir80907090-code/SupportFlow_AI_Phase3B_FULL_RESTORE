@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen} from 'lucide-react';
+import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen,Pencil} from 'lucide-react';
 import {CopilotBusinessTools,BusinessItems,type BusinessApproval,type BusinessItem} from './copilot-business-tools';
 import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
@@ -13,7 +13,7 @@ type Result={id:string;status:string;error?:string;outboxId?:string};
 type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
 type Preview={reply:string;targets:Target[];readContext?:string;single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview';businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
 type Turn={role:'admin';text:string;own?:boolean;historical?:boolean}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
-type Thread={id:string;title:string;updated_at:string};
+type Thread={id:string;title:string;updated_at:string;canRename?:boolean};
 type HistoryRow={id:number;own:boolean;prompt:string;reply:string;items:{label:string;value:string}[]};
 const historyTurns=(rows:HistoryRow[]):Turn[]=>rows.flatMap(row=>[{role:'admin',text:row.prompt,own:row.own,historical:true},{role:'assistant',preview:{reply:row.reply,targets:[],items:row.items}}] as Turn[]);
 type Request={action:'preview';command:string;stockContext:boolean;readContext?:string|null}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
@@ -39,6 +39,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  const [readContext,setReadContext]=useState<string|null>(null);
  const [threadId,setThreadId]=useState<string|null>(null),[threads,setThreads]=useState<Thread[]>([]),[historyOpen,setHistoryOpen]=useState(false);
  const [historyBusy,setHistoryBusy]=useState(true),[historyError,setHistoryError]=useState(''),[moreThreads,setMoreThreads]=useState(false);
+ const [renameId,setRenameId]=useState<string|null>(null),[renameTitle,setRenameTitle]=useState(''),[renameError,setRenameError]=useState(''),[renameBusy,setRenameBusy]=useState(false);
  const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(''),[toolsOpen,setToolsOpen]=useState(false),[modelOpen,setModelOpen]=useState(false),[copyStatus,setCopyStatus]=useState(''),[copiedIndex,setCopiedIndex]=useState<number|null>(null);
  const toolsPanel=useRef<HTMLDivElement>(null),toolsTrigger=useRef<HTMLButtonElement>(null);
@@ -90,8 +91,8 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  },[turns,busy]);
  useLayoutEffect(()=>{
   const el=composer.current;if(!el)return;
-  el.style.height='auto';el.style.height=Math.min(144,Math.max(52,el.scrollHeight))+'px';
- },[command,language]);
+  el.style.height='auto';el.style.height=Math.min(144,Math.max(44,el.scrollHeight))+'px';
+ },[command,language,historyOpen]);
  useEffect(()=>{
   if(guided)guidedInput.current?.focus();
  },[guided]);
@@ -117,11 +118,11 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   historyPane.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true});
  },[historyOpen]);
  useEffect(()=>{
-  if(!historyOpen||toolsOpen||guided||modelOpen||confirming)return;
+  if(!historyOpen||toolsOpen||guided||modelOpen||confirming||renameId)return;
   const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setHistoryOpen(false);historyTrigger.current?.focus();}};
   document.addEventListener('keydown',dismiss);
   return()=>document.removeEventListener('keydown',dismiss);
- },[historyOpen,toolsOpen,guided,modelOpen,confirming]);
+ },[historyOpen,toolsOpen,guided,modelOpen,confirming,renameId]);
  async function askRaw(payload:object){
   const sb=getSupabase();if(!sb)throw Error('Workspace unavailable.');
   const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in again.');
@@ -134,6 +135,18 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   const data=await askRaw({action:'history-list',offset});
   setThreads(prev=>offset?[...prev,...data.threads.filter((t:Thread)=>!prev.some(p=>p.id===t.id))]:data.threads);
   setMoreThreads(Boolean(data.more));return data.threads as Thread[];
+ }
+ function cancelRename(){setRenameId(null);setRenameTitle('');setRenameError('');}
+ async function saveRename(thread:Thread){
+  if(lock.current||!thread.canRename||!renameTitle.trim())return;
+  lock.current=true;setRenameBusy(true);setRenameError('');
+  try{
+   const data=await askRaw({action:'history-rename',threadId:thread.id,previousTitle:thread.title,title:renameTitle.trim()});
+   if(data.thread?.id!==thread.id||typeof data.thread.title!=='string')throw Error('Chat title could not be verified.');
+   setThreads(prev=>prev.map(t=>t.id===thread.id?{...t,title:data.thread.title}:t));
+   cancelRename();
+  }catch(e){setRenameError(e instanceof Error?e.message:'Chat title could not be saved.');}
+  finally{lock.current=false;setRenameBusy(false);}
  }
  function showHistory(data:{thread:Thread;turns:HistoryRow[];more:boolean;hasContext:boolean},older=false){
   const rows=data.turns;
@@ -217,7 +230,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   void run({action,language:noticeLanguage},label);
  }
  function clearConversation(focusComposer=true){
-  setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setModelOpen(false);setToolsOpen(false);
+  cancelRename();setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setModelOpen(false);setToolsOpen(false);
   setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
  }
  function reset(){
@@ -226,7 +239,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  }
  // A timer never discards local work or an unconfirmed action. The next
  // explicit prompt opens a new server thread; existing history stays untouched.
- const protectedWork=Boolean(command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||confirming||busy||historyBusy||pending||preview?.businessApproval||approvalUncertain||error||historyError);
+ const protectedWork=Boolean(command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||approvalUncertain||error||historyError);
  useEffect(()=>{
   function checkIdle(){
    if(!shouldStartNewCopilotChat({now:Date.now(),lastActivityAt:lastActivity.current,hasChat:Boolean(threadId||turns.length),protectedWork:protectedWork||lock.current||Boolean(copilotRoot.current?.querySelector('dialog[open]'))}))return;
@@ -297,7 +310,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
   catch{setCopiedIndex(null);setCopyStatus(tr('Could not copy. Select the text manually.','কপি করা যায়নি। লেখাটি নির্বাচন করুন।'));}
  }
  const grouped=groupThreads(threads,historyQuery);
- const disabled=Boolean(busy)||historyBusy;
+ const disabled=Boolean(busy)||historyBusy||renameBusy;
  const examples=[
   {text:tr('How many confirmed orders today?','আজকের কনফার্ম অর্ডার কয়টা?'),label:tr('Today’s orders','আজকের অর্ডার'),icon:ListOrdered},
   {text:tr('Business overview','ব্যবসার অবস্থা কেমন?'),label:tr('Business overview','ব্যবসার সারাংশ'),icon:Sparkles},
@@ -312,7 +325,7 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
  return <section ref={copilotRoot} lang={language} className="copilot-section copilot-chat-shell" onPointerDownCapture={markActivity} onPointerMoveCapture={markActivity} onKeyDownCapture={markActivity} onInputCapture={markActivity} onWheelCapture={markActivity} onTouchMoveCapture={markActivity} onScrollCapture={markActivity}>
   <header className="copilot-chat-header">
    <div className="flex min-w-0 items-center gap-2.5">
-    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
+    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{if(renameBusy)return;cancelRename();setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
     <span className="copilot-brand-mark"><Sparkles size={19}/></span>
     <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight">BartaCare Copilot</p></div>
    </div>
@@ -325,13 +338,23 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
    {historyOpen&&<aside id="copilot-history" ref={historyPane} className="copilot-history-pane" aria-labelledby="copilot-history-title"><div className="copilot-history-rail">
     <div className="copilot-history-header">
      <div className="min-w-0"><h3 id="copilot-history-title">{tr('Chats','চ্যাট হিস্টোরি')}</h3><p>{tr('BartaCare Copilot','BartaCare Copilot')}</p></div>
-     <button type="button" className="copilot-icon-button" aria-label={tr('Close history','হিস্টোরি বন্ধ করুন')} onClick={()=>{setHistoryOpen(false);historyTrigger.current?.focus();}}><X size={21}/></button>
+     <button type="button" className="copilot-icon-button" aria-label={tr('Close history','হিস্টোরি বন্ধ করুন')} disabled={renameBusy} onClick={()=>{cancelRename();setHistoryOpen(false);historyTrigger.current?.focus();}}><X size={21}/></button>
     </div>
     <button type="button" className="copilot-new-chat" disabled={disabled} onClick={reset}><SquarePen size={19}/>{tr('New chat','নতুন চ্যাট')}</button>
     <div className="copilot-history-search"><Search size={16} className="shrink-0 text-subtle"/><input value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder={tr('Search loaded chats','লোড করা চ্যাট খুঁজুন')} aria-label={tr('Search loaded chats','লোড করা চ্যাট খুঁজুন')}/>{historyQuery&&<button type="button" aria-label={tr('Clear search','সার্চ মুছুন')} onClick={()=>setHistoryQuery('')}><X size={15}/></button>}</div>
     {historyError&&<p role="alert" className="copilot-history-drawer-error">{tr(historyError,'হিস্টোরি লোড করা যায়নি। আবার চেষ্টা করুন।')}</p>}
     <div className="copilot-history-list">
-     {grouped.map(group=><div key={group.key} className="space-y-1"><p className="copilot-history-heading">{group.key==='today'?tr('Today','আজ'):group.key==='yesterday'?tr('Yesterday','গতকাল'):tr('Earlier','আগের চ্যাট')}</p>{group.threads.map(t=><button type="button" key={t.id} disabled={disabled} onClick={()=>void openHistory(t.id)} aria-current={t.id===threadId?'page':undefined} title={t.title} className={'copilot-history-item '+(t.id===threadId?'is-current':'')}><MessageSquare size={15} className="shrink-0"/><span className="min-w-0 flex-1 truncate">{t.title}</span></button>)}</div>)}
+     {grouped.map(group=><div key={group.key} className="space-y-1"><p className="copilot-history-heading">{group.key==='today'?tr('Today','আজ'):group.key==='yesterday'?tr('Yesterday','গতকাল'):tr('Earlier','আগের চ্যাট')}</p>{group.threads.map(t=><div key={t.id} className={'copilot-history-entry '+(t.id===threadId?'is-current':'')}>
+      {renameId===t.id?<form className="copilot-history-rename" onSubmit={e=>{e.preventDefault();void saveRename(t);}} onKeyDown={e=>{if(e.key==='Escape'&&!renameBusy){e.stopPropagation();cancelRename();}}}>
+       <label htmlFor="copilot-rename-title" className="sr-only">{tr('Chat name','চ্যাটের নাম')}</label>
+       <input id="copilot-rename-title" autoFocus maxLength={120} value={renameTitle} onChange={e=>setRenameTitle(e.target.value)} disabled={renameBusy} required/>
+       <div className="flex justify-end gap-1"><button type="button" className="copilot-rename-cancel" disabled={renameBusy} onClick={cancelRename}>{tr('Cancel','বাতিল')}</button><button type="submit" className="copilot-rename-save" disabled={renameBusy||!renameTitle.trim()||renameTitle.trim()===t.title}>{renameBusy?tr('Saving…','সেভ হচ্ছে…'):tr('Save','সেভ')}</button></div>
+       {renameError&&<p role="alert" className="text-xs text-subtle break-words">{renameError}</p>}
+      </form>:<>
+       <button type="button" disabled={disabled} onClick={()=>void openHistory(t.id)} aria-current={t.id===threadId?'page':undefined} title={t.title} className={'copilot-history-item '+(t.id===threadId?'is-current':'')}><MessageSquare size={15} className="shrink-0"/><span className="min-w-0 flex-1 truncate">{t.title}</span></button>
+       {t.canRename&&<button type="button" className="copilot-history-edit" disabled={disabled} aria-label={tr('Rename chat: ','চ্যাটের নাম বদলান: ')+t.title} title={tr('Rename chat','নাম বদলান')} onClick={()=>{setRenameId(t.id);setRenameTitle(t.title);setRenameError('');}}><Pencil size={15}/></button>}
+      </>}
+     </div>)}</div>)}
      {!grouped.length&&!historyBusy&&<p className="px-2 py-4 text-xs leading-5 text-subtle">{historyQuery?tr('No match in loaded chats.','লোড করা চ্যাটে মিল নেই।'):tr('Your conversations will appear here.','আপনার কথোপকথন এখানে দেখা যাবে।')}</p>}
      {historyBusy&&<p role="status" className="flex gap-2 p-2 text-xs text-subtle"><LoaderCircle size={15} className="animate-spin"/>{tr('Loading history…','হিস্টোরি লোড হচ্ছে…')}</p>}
      {moreThreads&&<button type="button" className="copilot-more-chats" disabled={disabled} onClick={()=>void loadMoreThreads()}>{tr('Load more chats','আরও চ্যাট দেখুন')}<ChevronDown size={15}/></button>}
@@ -417,13 +440,15 @@ export function AdminCopilot({businessId,actorId,onOpenInbox,onOpenOrders}:{busi
 
       </div>}
      <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();if(command.trim()&&!disabled)void run({action:'preview',command,stockContext,readContext},command);}}>
-      {(readContext||restoredContext)&&<p className="copilot-context-chip" role="status"><CheckCircle2 size={14}/>{tr('Conversation context active','কথোপকথনের প্রসঙ্গ সক্রিয়')}</p>}
       <label htmlFor="copilot-command" className="sr-only">{tr('Ask AI Copilot','AI-কে নির্দেশ দিন')}</label>
-      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={2} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&command.trim())e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Ask BartaCare Copilot…','BartaCare Copilot-কে প্রশ্ন করুন…')} className="copilot-composer-input" disabled={disabled}/>
-      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/>{tr('Tools','টুলস')}</button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||!command.trim()}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
+      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&command.trim())e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
+      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||!command.trim()}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
      </form>
      </div>
+     <div className="copilot-composer-meta">
+      {(readContext||restoredContext)&&<p className="copilot-context-chip" role="status"><CheckCircle2 size={14}/>{tr('Conversation context active','কথোপকথনের প্রসঙ্গ সক্রিয়')}</p>}
      <p className="copilot-composer-footnote"><ShieldCheck size={13} className="shrink-0"/>{tr('Your AI provider may process prompts. Never enter secrets. Actions require approval.','AI প্রোভাইডার নির্দেশ প্রক্রিয়া করতে পারে। গোপন তথ্য লিখবেন না। কাজে অনুমোদন লাগবে।')}</p>
+     </div>
      <div role="status" className="sr-only">{copyStatus}</div>
     </div>
    </div>
