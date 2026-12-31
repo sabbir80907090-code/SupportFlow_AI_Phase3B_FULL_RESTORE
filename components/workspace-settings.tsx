@@ -1,6 +1,8 @@
 'use client';
 
-import {Bell,Building2,ShieldCheck,UserRound} from 'lucide-react';
+import {useEffect,useRef,useState} from 'react';
+import {ArrowLeft,Bell,Building2,ChevronRight,ShieldCheck,UserRound} from 'lucide-react';
+import {BusinessProfile} from '@/components/business-profile';
 import {InboxPhoneAlerts} from '@/components/inbox-phone-alerts';
 import {TeamInvitations} from '@/components/team-invitations';
 import {CourierConnections} from '@/components/courier-connections';
@@ -10,6 +12,16 @@ type Props={businessId:string;businessName:string;userId:string;email:string;rol
 export function WorkspaceSettings({businessId,businessName,userId,email,role}:Props){
  const canManage=role==='owner'||role==='admin';
  const roleLabel=role==='owner'?'Owner':role==='admin'?'Admin':'Support agent';
+ const [profileOpen,setProfileOpen]=useState(false);
+ const profileTrigger=useRef<HTMLButtonElement>(null),backTrigger=useRef<HTMLButtonElement>(null),returnFocus=useRef(false);
+ useEffect(()=>{
+  if(profileOpen){window.scrollTo(0,0);backTrigger.current?.focus({preventScroll:true});}
+  else if(returnFocus.current){profileTrigger.current?.focus();returnFocus.current=false;}
+ },[profileOpen]);
+ if(profileOpen)return <div className="mx-auto w-full max-w-3xl space-y-4">
+  <button ref={backTrigger} type="button" onClick={()=>{returnFocus.current=true;setProfileOpen(false);}} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold hover:border-brand"><ArrowLeft size={17}/> Back to Settings</button>
+  <BusinessProfile key={businessId+':'+userId} businessId={businessId} businessName={businessName} canEdit={canManage}/>
+ </div>;
  return <div className="mx-auto w-full max-w-3xl space-y-5">
   <div>
    <h3 className="text-2xl font-bold tracking-tight sm:text-3xl">Settings</h3>
@@ -26,6 +38,11 @@ export function WorkspaceSettings({businessId,businessName,userId,email,role}:Pr
     <div className="min-w-0"><p className="text-xs text-subtle">Signed in as</p><p className="break-all text-sm font-medium">{email||'Email unavailable'}</p></div>
    </div>
   </section>
+  <button ref={profileTrigger} type="button" onClick={()=>setProfileOpen(true)} className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-line bg-panel p-4 text-left hover:border-brand sm:p-5">
+   <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><Building2 size={20}/></span>
+   <span className="min-w-0 flex-1"><span className="block font-bold">Business Profile</span><span className="block text-xs leading-5 text-subtle">Logo, cover photo, business details and social links</span></span>
+   <ChevronRight size={19} className="shrink-0 text-subtle" aria-hidden="true"/>
+  </button>
   <section aria-labelledby="notification-settings-title" className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
    <div className="mb-3 flex items-center gap-3">
     <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><Bell size={20}/></span>
