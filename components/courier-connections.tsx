@@ -1,13 +1,13 @@
 'use client';
 import {useEffect,useState} from 'react';
-import {ChevronDown,Truck,LockKeyhole,Info} from 'lucide-react';
+import {ChevronRight,Truck,LockKeyhole,Info} from 'lucide-react';
 import {getSupabase} from '@/lib/supabase';
 import {couriers,type CourierProvider} from '@/lib/courier-config';
 import {FormDialog} from '@/components/form-dialog';
 
 type Connection={provider:CourierProvider;pickup_name:string;pickup_phone:string;pickup_address:string;updated_at:string};
 const input='mt-1 w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-sm';
-export function CourierConnections({businessId,canManage}:{businessId:string;canManage:boolean}){
+export function CourierConnections({businessId,canManage,onOpen}:{businessId:string;canManage:boolean;onOpen?:()=>void}){
  const [connections,setConnections]=useState<Connection[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,setRevision]=useState(0),[loadError,setLoadError]=useState('');
  const [editing,setEditing]=useState<CourierProvider|null>(null),[credentials,setCredentials]=useState<Record<string,string>>({}),[name,setName]=useState(''),[phone,setPhone]=useState(''),[address,setAddress]=useState('');
  async function request(method='GET',body?:object,provider?:string){
@@ -21,9 +21,11 @@ export function CourierConnections({businessId,canManage}:{businessId:string;can
  async function save(e:React.FormEvent){e.preventDefault();if(busy||!editing||!canManage)return;setBusy(true);setError('');setNotice('');try{const data=await request('POST',{provider:editing,credentials,pickupName:name,pickupPhone:phone,pickupAddress:address});setConnections(current=>[...current.filter(c=>c.provider!==editing),data.connection]);close();setNotice('Setup saved securely. REDX booking is available from confirmed orders after a successful quote; other providers are manual.');}catch(e){setError(e instanceof Error?e.message:'Could not save');}finally{setBusy(false);}}
  async function remove(provider:CourierProvider){if(busy||!canManage||!confirm(`Remove the saved ${couriers[provider].name} credentials for this workspace?`))return;setBusy(true);setError('');setNotice('');try{await request('DELETE',undefined,provider);setConnections(current=>current.filter(c=>c.provider!==provider));close();setNotice('Saved courier setup removed.');}catch(e){setError(e instanceof Error?e.message:'Could not remove');}finally{setBusy(false);}}
  if(!canManage)return <div className="settings-locked-row"><span className="settings-category-icon"><Truck size={20} aria-hidden="true"/></span><div className="min-w-0 flex-1"><p className="font-semibold">Courier connections</p><p className="text-xs text-subtle">Owner or admin access required</p></div><LockKeyhole size={17} className="shrink-0 text-subtle" aria-hidden="true"/></div>;
- return <details className="settings-disclosure">
-  <summary className="settings-disclosure-summary"><span className="settings-category-icon"><Truck size={20} aria-hidden="true"/></span><span className="min-w-0 flex-1"><span className="block font-semibold">Courier connections</span><span className="block text-xs text-subtle">{loading?'Loading couriers…':loadError?'Could not load · open to retry':`${connections.length} of ${Object.keys(couriers).length} setups saved`}</span></span><ChevronDown size={19} className="settings-chevron" aria-hidden="true"/></summary>
-  <div className="settings-disclosure-body">
+ const summary=loading?'Loading couriers…':loadError?'Could not load · open to retry':`${connections.length} of ${Object.keys(couriers).length} setups saved`;
+ if(onOpen)return <button id="settings-courier" type="button" onClick={onOpen} className="settings-nav-card"><span className="settings-category-icon"><Truck size={20} aria-hidden="true"/></span><span className="min-w-0 flex-1"><span className="block font-bold">Courier connections</span><span className="block text-xs text-subtle">{summary}</span></span><ChevronRight size={19} className="shrink-0 text-subtle" aria-hidden="true"/></button>;
+ return <section className="settings-detail-panel" aria-labelledby="settings-courier-title">
+  <header className="settings-detail-heading"><span className="settings-category-icon"><Truck size={20} aria-hidden="true"/></span><div className="min-w-0"><h3 id="settings-courier-title" className="text-xl font-bold sm:text-2xl">Courier connections</h3><p className="text-xs text-subtle">{summary}</p></div></header>
+  <div className="settings-detail-body">
    <p className="flex gap-2 rounded-xl bg-amber-500/10 p-3 text-xs leading-5"><Info size={16} className="mt-0.5 shrink-0 text-amber-500" aria-hidden="true"/><span>Save courier account and pickup details. REDX supports quoted booking and tracking from confirmed orders; Pathao and Steadfast are manual until their official merchant API contracts are verified.</span></p>
    {loadError&&<div role="alert" className="mt-4 text-sm text-rose-500">{loadError} <button disabled={busy} onClick={()=>setRevision(n=>n+1)} className="ml-1 min-h-11 font-semibold underline">Retry</button></div>}
    {error&&!editing&&<p role="alert" className="mt-3 text-sm text-rose-500">{error}</p>}
@@ -52,5 +54,5 @@ export function CourierConnections({businessId,canManage}:{businessId:string;can
     </form>}
    </FormDialog>
   </div>
- </details>;
+ </section>;
 }
