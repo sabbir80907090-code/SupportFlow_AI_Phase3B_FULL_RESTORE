@@ -276,7 +276,7 @@ export async function POST(req:NextRequest){
    if(typeof input.threadId!=='string'||!UUID.test(input.threadId)||typeof input.previousTitle!=='string'||input.previousTitle.length>240||!validHistoryTitle(input.title))return fail('Enter a title of 1–120 characters without private contact details or secrets.');
    try{
     const thread=await renameThread(ctx,input.threadId,input.previousTitle,input.title);
-    if(!thread)return fail('Chat unavailable, permission changed, or its title was already updated. Reopen history and try again.',409);
+    if(!thread)return fail('Chat unavailable, permission changed, or its title was already updated. Refresh the page and try again.',409);
     return NextResponse.json({thread},{headers});
    }catch{return fail('Chat title could not be saved. Try again.',503);}
   }

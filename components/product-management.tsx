@@ -41,23 +41,34 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
  useEffect(()=>{if(!canEdit)setDeletePending(null);},[canEdit]);
  function closeDeleteDialog(){if(!deleteLock.current)setDeletePending(null);}
  const closeRowMenu=useCallback((restoreFocus=false)=>{setRowMenu(null);if(restoreFocus&&rowMenuTrigger.current?.isConnected)rowMenuTrigger.current.focus({preventScroll:true});},[]);
+ function rowMenuPosition(trigger:HTMLButtonElement){
+  const rect=trigger.getBoundingClientRect(),width=Math.min(176,window.innerWidth-16),height=58;
+  const left=Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8));
+  const top=rect.bottom+height+8<=window.innerHeight?rect.bottom+4:Math.max(8,rect.top-height-4);
+  return {left,top};
+ }
+ const rowMenuIdOpen=rowMenu?.id;
  useEffect(()=>{
-  if(!rowMenu)return;
+  if(!rowMenuIdOpen)return;
   rowMenuPanel.current?.querySelector('button')?.focus({preventScroll:true});
   const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!rowMenuPanel.current?.contains(e.target)&&!rowMenuTrigger.current?.contains(e.target))closeRowMenu();};
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();closeRowMenu(true);}};
-  const onScroll=()=>closeRowMenu();
+  const onScroll=()=>{
+   const trigger=rowMenuTrigger.current;
+   if(!trigger?.isConnected){closeRowMenu();return;}
+   const rect=trigger.getBoundingClientRect(),list=trigger.closest('.product-list')?.getBoundingClientRect();
+   if(rect.bottom<=0||rect.top>=window.innerHeight||rect.right<=0||rect.left>=window.innerWidth||list&&(rect.right<=list.left||rect.left>=list.right||rect.bottom<=list.top||rect.top>=list.bottom)){closeRowMenu();return;}
+   const pos=rowMenuPosition(trigger);
+   setRowMenu(old=>old&&old.id===rowMenuIdOpen&&(old.left!==pos.left||old.top!==pos.top)?{...old,...pos}:old);
+  };
   window.addEventListener('pointerdown',outside,true);window.addEventListener('keydown',key);window.addEventListener('scroll',onScroll,true);window.addEventListener('resize',onScroll);
   return ()=>{window.removeEventListener('pointerdown',outside,true);window.removeEventListener('keydown',key);window.removeEventListener('scroll',onScroll,true);window.removeEventListener('resize',onScroll);};
- },[rowMenu,closeRowMenu]);
+ },[rowMenuIdOpen,closeRowMenu]);
  function toggleRowMenu(p:Product,trigger:HTMLButtonElement){
   if(!canEdit||busy||loading)return;
   if(rowMenu?.id===p.id){closeRowMenu(true);return;}
   cancelPress();rowMenuTrigger.current=trigger;
-  const rect=trigger.getBoundingClientRect(),width=Math.min(176,window.innerWidth-16),height=58;
-  const left=Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8));
-  const top=rect.bottom+height+8<=window.innerHeight?rect.bottom+4:Math.max(8,rect.top-height-4);
-  setRowMenu({id:p.id,left,top});
+  setRowMenu({id:p.id,...rowMenuPosition(trigger)});
  }
  const selectAllRef=useRef<HTMLInputElement>(null);
  const press=useRef<{timer:ReturnType<typeof setTimeout>;pointerId:number;x:number;y:number}|null>(null);
