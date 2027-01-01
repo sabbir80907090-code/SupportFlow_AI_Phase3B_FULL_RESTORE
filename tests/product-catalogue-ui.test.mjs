@@ -12,12 +12,17 @@ test('catalogue is the default view with three distinct inline tools',()=>{
  assert.match(code,/showForm&&canEdit&&<form/);
  assert.doesNotMatch(code,/ResponsiveFormDialog/);
 });
-test('selection has a visible tap control and confirmed delete remains guarded',()=>{
- assert.match(code,/aria-label="Product selection"/);
- assert.match(code,/canEdit&&<label[^>]*>\s*<input type="checkbox"[^>]*aria-label=\{`Select \${p.name}`\}/);
+test('selection starts behind the catalogue overflow control and confirmed delete remains guarded',()=>{
+ assert.match(code,/aria-label="More product list actions"/);
+ assert.match(code,/listMenuOpen&&<div/);
+ assert.match(code,/aria-expanded=\{listMenuOpen\}/);
  assert.match(code,/Select all shown/);
+ assert.match(code,/Select manually/);
+ assert.match(code,/selectionMode&&<div aria-label="Product selection"/);
+ assert.match(code,/selectionMode&&<label[^>]*>\s*<input type="checkbox"[^>]*aria-label=\{`Select \${p.name}`\}/);
  assert.match(code,/deleteDialogOpen=canEdit&&deletePending!==null/);
- assert.match(code,/Delete selected/);
+ assert.match(code,/selected.length>0&&<button[^>]*[\s\S]*?Delete selected/);
+ assert.match(code,/Cancel selection/);
 });
 test('stock filters distinguish unknown stock from zero and AI availability',()=>{
  assert.match(code,/status===\x27unknown\x27&&p.stock_quantity===null/);
@@ -46,10 +51,13 @@ test('initial rendered catalogue shows owner tools, no add form, and read-only a
  assert.match(owner,/Import products/);
  assert.match(owner,/Auto sync/);
  assert.doesNotMatch(owner,/<form aria-label="Add product"/);
+ assert.match(owner,/aria-label="More product list actions"/);
+ assert.doesNotMatch(owner,/Select all shown|Select manually|Delete selected|aria-label="Product selection"/);
  const admin=renderToStaticMarkup(createElement(ProductManagement,{businessId:'fixture',role:'admin'}));
  assert.match(admin,/Add product/);assert.match(admin,/Auto sync/);assert.doesNotMatch(admin,/Import products/);
  const agent=renderToStaticMarkup(createElement(ProductManagement,{businessId:'fixture',role:'agent'}));
  assert.doesNotMatch(agent,/aria-label="Product actions"/);
+ assert.doesNotMatch(agent,/More product list actions|aria-label="Product selection"/);
  assert.match(agent,/Only owners and admins can edit products/);
 });
 test('search stays visible while advanced filters start collapsed, mobile has compact rows',()=>{
