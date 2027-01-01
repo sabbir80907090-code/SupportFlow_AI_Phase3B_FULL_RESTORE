@@ -12,8 +12,7 @@ test('AI Setup prioritizes replies and accounts before cost information',()=>{
  assert.ok(branch.indexOf('<GeminiKeyManager')<branch.indexOf('view="summary"'));
  assert.match(branch,/isOwner\?<GeminiKeyManager/);
  assert.match(branch,/canDecide&&<AiUsageDashboard/);
- assert.match(branch,/<details[^>]*>[\s\S]*?<summary[^>]*>[\s\S]*?Monthly budget/);
- assert.match(branch,/Advanced model pricing/);
+ assert.doesNotMatch(branch,/Optional AI settings|Optional settings|Monthly budget|Advanced model pricing|view="budget"|view="pricing"/);
 });
 
 test('automatic replies do not present a failed read as disabled and prevent blind edits',()=>{
@@ -34,11 +33,15 @@ test('connected accounts expose active count and chosen model without revealing 
  assert.match(keys,/Permanently delete this API key/);
 });
 
-test('summary emphasizes known usage while retaining limitations and budget status',()=>{
+test('usage is read-only and retains known spend, tokens, limitations, and saved budget status',()=>{
  assert.match(usage,/This month/);
  assert.match(usage,/grid grid-cols-1 gap-3 min-\[360px\]:grid-cols-2/);
  assert.match(usage,/Provider balance is unavailable/);
  assert.match(usage,/Workspace budget remaining/);
  assert.match(usage,/Partial estimate: some calls have no pricing or usage/);
- assert.match(usage,/does not stop API calls/);
+ assert.match(usage,/remaining!==null&&<>/);
+ assert.doesNotMatch(usage,/Save monthly targets|Save model rate|method:'POST'|view==='budget'|view==='pricing'/);
+ assert.match(usage,/AI Usage & Cost/);
+ assert.match(usage,/Usage by model/);
+ assert.match(usage,/Token breakdown/);
 });

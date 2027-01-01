@@ -243,17 +243,6 @@ export default function Home(){
   <SupportAiSettings key={businessId} businessId={businessId} canEdit={canDecide}/>
   {isOwner?<GeminiKeyManager key={businessId} businessId={businessId} canEdit={isOwner}/>:<section className="rounded-2xl border border-line bg-panel p-4 sm:p-5"><h3 className="font-bold text-ink">AI accounts</h3><p className="mt-1 text-sm text-subtle">Ask the workspace owner to connect or manage AI accounts.</p></section>}
   {canDecide&&<AiUsageDashboard key={`${businessId}-summary`} businessId={businessId} view="summary"/>}
-  {canDecide&&<section aria-label="Optional AI settings" className="overflow-hidden rounded-2xl border border-line bg-panel shadow-soft">
-   <div className="px-4 py-4 sm:px-5"><h3 className="font-bold text-ink">Optional settings</h3><p className="mt-1 text-sm text-subtle">Set your own tracking targets or adjust model pricing.</p></div>
-   <details className="group border-t border-line">
-    <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden"><span className="min-w-0"><span className="block text-sm font-semibold text-ink">Monthly budget</span><span className="block text-xs text-subtle">Spending and token targets (not hard limits)</span></span><span aria-hidden="true" className="shrink-0 text-lg text-subtle group-open:hidden">+</span><span aria-hidden="true" className="hidden shrink-0 text-lg text-subtle group-open:block">−</span></summary>
-    <div className="px-4 pb-4 sm:px-5"><AiUsageDashboard key={`${businessId}-budget`} businessId={businessId} view="budget"/></div>
-   </details>
-   <details className="group border-t border-line">
-    <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden"><span className="min-w-0"><span className="block text-sm font-semibold text-ink">Advanced model pricing</span><span className="block text-xs text-subtle">Optional overrides; standard model rates are automatic</span></span><span aria-hidden="true" className="shrink-0 text-lg text-subtle group-open:hidden">+</span><span aria-hidden="true" className="hidden shrink-0 text-lg text-subtle group-open:block">−</span></summary>
-    <div className="px-4 pb-4 sm:px-5"><AiUsageDashboard key={`${businessId}-pricing`} businessId={businessId} view="pricing"/></div>
-   </details>
-  </section>}
  </div>}
  {tab==='Inbox'&&<UnifiedInbox key={businessId} businessId={businessId} role={membership?.role??'agent'} onDraftChange={setHasInboxDraft}/>}
  
