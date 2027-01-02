@@ -204,14 +204,13 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-composer-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.1rem .45rem;max-width:44rem;margin:.35rem auto 0}
 .copilot-composer-footnote {display:flex;justify-content:center;align-items:flex-start;gap:.3rem;margin:0;color:hsl(var(--subtle));font-size:.7rem;line-height:1.4;text-align:center}
 @container copilot-compose (min-width: 560px){
- .copilot-composer-inner{grid-template-columns:auto auto auto minmax(0,1fr) auto auto;column-gap:.3rem;align-items:end}
+ .copilot-composer-inner{grid-template-columns:auto auto minmax(0,1fr) auto auto;column-gap:.3rem;align-items:end}
  .copilot-composer-toolbar,.copilot-composer-actions{display:contents}
- .copilot-composer-input{grid-row:2;grid-column:4}
- .copilot-composer-inner .copilot-tools-button{grid-row:2;grid-column:2;border-color:transparent}
- .copilot-composer-inner .voice-typing-control{grid-row:2;grid-column:5}
- .copilot-composer-inner .copilot-model-anchor{grid-row:2;grid-column:3;margin:0;max-width:12rem}
+ .copilot-composer-input{grid-row:2;grid-column:3}
+ .copilot-composer-inner .voice-typing-control{grid-row:2;grid-column:4}
+ .copilot-composer-inner .copilot-model-anchor{grid-row:2;grid-column:2;margin:0;max-width:12rem}
  .copilot-composer-inner .copilot-model-trigger{border-color:transparent;max-width:12rem}
- .copilot-composer-inner .copilot-send-button{grid-row:2;grid-column:6}
+ .copilot-composer-inner .copilot-send-button{grid-row:2;grid-column:5}
  .copilot-composer-inner .copilot-character-count{grid-row:3;grid-column:1/-1;text-align:right}
 }
 @media(min-width:880px){.copilot-example-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.copilot-example{align-items:flex-start;flex-direction:column;min-height:120px}.copilot-example>svg:last-child{display:none}}
@@ -492,3 +491,11 @@ button:disabled {cursor:not-allowed;opacity:.55}
  .copilot-composer-inner .copilot-attachment-preview{grid-row:1;grid-column:1/-1}
 }
 @media(max-width:420px){.copilot-attachment-trigger{width:29px}.copilot-composer-actions .copilot-tools-button{padding-inline:.35rem}.copilot-attachment-card{max-width:100%}}
+
+.copilot-attachment-menu{position:absolute;bottom:calc(100% + .4rem);left:0;width:min(100%,230px);max-height:min(19rem,42dvh);overflow:auto;overscroll-behavior:contain;z-index:14;padding:.35rem;border:1px solid hsl(var(--line));border-radius:17px;background:hsl(var(--panel));box-shadow:0 12px 36px #0004;transform-origin:bottom left;animation:copilot-menu-enter .14s ease-out}
+.copilot-attachment-menu-item{width:100%;min-height:48px;display:flex;align-items:center;gap:.7rem;padding:.35rem .5rem;text-align:left;border-radius:12px;color:hsl(var(--ink));font-size:.875rem;font-weight:600}
+.copilot-attachment-menu-item:hover:not(:disabled),.copilot-attachment-menu-item:focus-visible{background:hsl(var(--brand)/.09);outline:none}
+.copilot-attachment-menu-item:disabled{opacity:.45}
+.copilot-attachment-menu-icon{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;background:hsl(var(--ink)/.06);border-radius:50%;color:hsl(var(--ink))}
+.copilot-attachment-trigger[aria-expanded=true]{background:hsl(var(--brand)/.12);color:hsl(var(--brand))}
+@media(prefers-reduced-motion:reduce){.copilot-attachment-menu{animation:none!important}}

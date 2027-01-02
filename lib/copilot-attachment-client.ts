@@ -1,8 +1,13 @@
 import {ATTACHMENT_FRAME_LIMIT,ATTACHMENT_IMAGE_LIMIT,ATTACHMENT_NATIVE_VIDEO_LIMIT,ATTACHMENT_PDF_LIMIT,ATTACHMENT_TEXT_LIMIT,ATTACHMENT_VIDEO_LIMIT,type Attachment,type ImageMime} from './copilot-attachments';
 const readBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
- const r=new FileReader();r.onerror=()=>reject(Error('Could not read the file.'));r.onload=()=>{const value=String(r.result??'');const comma=value.indexOf(',');if(comma<0)reject(Error('Could not read file.'));else resolve(value.slice(comma+1));};r.readAsDataURL(blob);
+ const r=new FileReader();
+ const timer=setTimeout(()=>{try{r.abort();}catch{/* already completed */}reject(Error('File reading timed out. Try selecting the file again.'));},10000);
+ r.onerror=()=>{clearTimeout(timer);reject(Error('Could not read the file.'));};
+ r.onabort=()=>{clearTimeout(timer);reject(Error('File reading cancelled.'));};
+ r.onload=()=>{clearTimeout(timer);const value=String(r.result??'');const comma=value.indexOf(',');if(comma<0)reject(Error('Could not read file.'));else resolve(value.slice(comma+1));};
+ r.readAsDataURL(blob);
 });
-function eventReady(el:HTMLMediaElement,event:string,timeout=15000){
+function eventReady(el:HTMLMediaElement,event:string,timeout=8000){
  return new Promise<void>((resolve,reject)=>{
   const cleanup=()=>{clearTimeout(timer);el.removeEventListener(event,ok);el.removeEventListener('error',fail)};
   const ok=()=>{cleanup();resolve()};const fail=()=>{cleanup();reject(Error('Cannot decode this video in your browser. Try an MP4 or WebM video.'))};
@@ -13,8 +18,10 @@ function eventReady(el:HTMLMediaElement,event:string,timeout=15000){
 async function videoFrames(file:File){
  const url=URL.createObjectURL(file),v=document.createElement('video');
  v.muted=true;v.playsInline=true;v.preload='auto';
+ v.setAttribute('aria-hidden','true');v.style.cssText='position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none';
+ document.body.appendChild(v);
  try{
-  const ready=eventReady(v,'loadeddata');v.src=url;await ready;
+  const ready=eventReady(v,'loadeddata');v.src=url;v.load();await ready;
   if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>7200||!v.videoWidth||!v.videoHeight)throw Error('Video has invalid duration or dimensions.');
   const canvas=document.createElement('canvas');const ratio=Math.min(1,720/Math.max(v.videoWidth,v.videoHeight));
   canvas.width=Math.max(1,Math.round(v.videoWidth*ratio));canvas.height=Math.max(1,Math.round(v.videoHeight*ratio));
@@ -22,7 +29,7 @@ async function videoFrames(file:File){
   const frames:{data:string;at:number}[]=[];
   for(const fraction of [.1,.35,.6,.85]){
    const at=v.duration*fraction;
-   if(Math.abs(v.currentTime-at)>.0001){const seek=eventReady(v,'seeked');v.currentTime=at;await seek;}
+   if(Math.abs(v.currentTime-at)>.0001){const seek=eventReady(v,'seeked',5000);v.currentTime=at;await seek;}
    ctx.drawImage(v,0,0,canvas.width,canvas.height);
    let data=canvas.toDataURL('image/jpeg',.72).split(',')[1];
    if(data.length>ATTACHMENT_FRAME_LIMIT*4/3)data=canvas.toDataURL('image/jpeg',.45).split(',')[1];
@@ -30,7 +37,7 @@ async function videoFrames(file:File){
    frames.push({data,at});
   }
   return frames;
- }finally{v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}
+ }finally{v.pause();v.removeAttribute('src');v.load();v.remove();URL.revokeObjectURL(url);}
 }
 async function resizeImage(file:File){
  const url=URL.createObjectURL(file);
