@@ -1,3 +1,4 @@
+import type {SupabaseClient} from '@supabase/supabase-js';
 export const profilePlatforms=[
  {key:'website',label:'Website',domains:[]},
  {key:'facebook',label:'Facebook',domains:['facebook.com','fb.com','fb.me']},
@@ -12,6 +13,17 @@ export type BusinessProfile=Record<keyof typeof textLimits|ProfilePlatform,strin
 export const businessProfileColumns=[...Object.keys(textLimits),...profilePlatforms.map(p=>p.key)].join(',');
 export const profileImageBucket='business-profile-images';
 export type ProfileImage='logo'|'cover';
+/** Read the selected workspace's fixed private logo slot under the signed-in user's RLS. */
+export async function readWorkspaceLogo(sb:Pick<SupabaseClient,'storage'>,businessId:string):Promise<Blob|null>{
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(businessId))return null;
+ try{
+  const bucket=sb.storage.from(profileImageBucket);
+  const listed=await bucket.list(businessId,{limit:5,search:'logo.jpg'});
+  if(listed.error||!listed.data?.some(f=>f.name==='logo.jpg'))return null;
+  const {data,error}=await bucket.download(businessId+'/logo.jpg');
+  return !error&&data?.type==='image/jpeg'&&data.size>0&&data.size<=1048576?data:null;
+ }catch{return null;}
+}
 export function emptyBusinessProfile(name=''):BusinessProfile{
  return {display_name:name,category:'',bio:'',phone:'',email:'',address:'',hours:'',website:'',facebook:'',instagram:'',linkedin:'',youtube:'',whatsapp:''};
 }

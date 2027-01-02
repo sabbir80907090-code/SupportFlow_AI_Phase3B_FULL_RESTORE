@@ -59,3 +59,17 @@ test('saved business profile name is canonical across workspace UI and Copilot; 
  assert.equal((endpoint.match(/select\('name,business_profiles\(display_name\)'\)/g)||[]).length,2);
  assert.equal((endpoint.match(/workspaceDisplayName\(workspace\)/g)||[]).length,2);
 });
+test('workspace menu logo reads only the fixed private JPEG for the selected workspace',async()=>{
+ const {readWorkspaceLogo}=m.exports;
+ const id='00000000-0000-4000-8000-000000000001',calls=[];
+ const jpeg=new Blob(['fixture'],{type:'image/jpeg'});
+ const fixture=(files,blob=jpeg,denied=false)=>({storage:{from(bucket){calls.push(bucket);return {async list(path){calls.push(['list',path]);return {data:files,error:denied?'denied':null}},async download(path){calls.push(['download',path]);return {data:blob,error:null}}}}}});
+ assert.equal(await readWorkspaceLogo(fixture([{name:'logo.jpg'}]),id),jpeg);
+ assert.deepEqual(calls,['business-profile-images',['list',id],['download',id+'/logo.jpg']]);
+ calls.length=0;
+ assert.equal(await readWorkspaceLogo(fixture([{name:'cover.jpg'}]),id),null);assert.equal(calls.length,2);
+ assert.equal(await readWorkspaceLogo(fixture([{name:'logo.jpg'}],new Blob(['x'],{type:'image/png'})),id),null);
+ assert.equal(await readWorkspaceLogo(fixture([{name:'logo.jpg'}],new Blob([new Uint8Array(1048577)],{type:'image/jpeg'})),id),null);
+ assert.equal(await readWorkspaceLogo(fixture([{name:'logo.jpg'}],jpeg,true),id),null);
+ calls.length=0;assert.equal(await readWorkspaceLogo(fixture([{name:'logo.jpg'}]),'../foreign'),null);assert.deepEqual(calls,[]);
+});

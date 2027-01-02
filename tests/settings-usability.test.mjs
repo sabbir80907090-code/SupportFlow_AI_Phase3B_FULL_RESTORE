@@ -48,17 +48,18 @@ test('failed team and courier reads are visible and do not masquerade as empty s
  assert.match(couriers,/!loadError&&<div/);
 });
 
-test('header profile opens the existing personal Account page without signing out',()=>{
+test('header Profile opens Business Profile and Account opens personal Account without signing out',()=>{
  const page=source('../app/page.tsx'),settings=source('../components/workspace-settings.tsx');
  const header=page.slice(page.indexOf('<header className="workspace-header'),page.indexOf('</header>',page.indexOf('<header className="workspace-header')));
  assert.match(header,/<AccountMenu /);
- assert.match(header,/onOpenProfile=\{\(\)=>navigate\('Settings','account'\)\}/);
+ assert.match(header,/onOpenProfile=\{\(\)=>navigate\('Settings','profile'\)\}/);
+ assert.match(header,/onOpenAccount=\{\(\)=>navigate\('Settings','account'\)\}/);
  assert.match(header,/onLogout=\{\(\)=>\{if\(confirmLeave\(\)\)void sb.auth.signOut\(\);\}\}/);
  assert.doesNotMatch(header,/aria-label="Sign out"/);
  assert.match(page,/initialSection=\{settingsEntry.section\}/);
  assert.match(settings,/useState<SettingsSection\|null>\(initialSection\)/);
 });
-test('account menu is initially closed, shows only the current account and keeps Logout a separate action',()=>{
+test('account menu is initially closed, shows the selected business and current login, keeps Logout separate',()=>{
  const menu=source('../components/account-menu.tsx');
  assert.match(menu,/useState<[^>]+>\(null\)/);
  assert.match(menu,/aria-label="Profile menu"/);
@@ -71,4 +72,17 @@ test('account menu is initially closed, shows only the current account and keeps
  assert.ok(menu.indexOf('>Profile</')<menu.indexOf('>Logout</'));
  assert.match(menu,/e.key==='Escape'/);
  assert.match(menu,/pointerdown/);
+});
+test('corner Profile uses the selected business name and private logo, with separate Account and Logout navigation',()=>{
+ const page=source('../app/page.tsx'),menu=source('../components/account-menu.tsx'),settings=source('../components/workspace-settings.tsx'),profile=source('../components/business-profile.tsx');
+ assert.match(page,/onOpenProfile=\{\(\)=>navigate\('Settings','profile'\)\}/);
+ assert.match(page,/onOpenAccount=\{\(\)=>navigate\('Settings','account'\)\}/);
+ assert.match(page,/businessName=\{activeBusiness\?\.name/);
+ assert.match(menu,/\{businessName\|\|'Business'\}/);
+ assert.match(menu,/onClick=\{\(\)=>\{close\(true\);onOpenAccount\(\);\}\}/);
+ assert.ok(menu.indexOf('>Profile</')<menu.indexOf('>Account</')&&menu.indexOf('>Account</')<menu.indexOf('>Logout</'));
+ assert.match(menu,/readWorkspaceLogo\(sb,businessId\)/);
+ assert.match(menu,/URL\.revokeObjectURL/);
+ assert.match(profile,/if\(kind==='logo'\)onLogoChanged\(\)/);
+ assert.match(settings,/onLogoChanged=\{onBusinessLogoChanged\}/);
 });
