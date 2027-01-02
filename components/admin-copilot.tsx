@@ -26,21 +26,7 @@ const accepted=(r:Result)=>['queued','claimed','sent'].includes(r.status);
 const available=(t:Target,now:number)=>Boolean(t.token)&&(!t.expiresAt||t.expiresAt>now);
 
 export function AdminCopilot({businessId,businessName,actorId,canManageProducts,onOpenInbox,onOpenOrders}:{businessId:string;businessName:string;actorId:string;canManageProducts:boolean;onOpenInbox:()=>void;onOpenOrders:()=>void}){
- const [profileName,setProfileName]=useState<string|null>(null);
- const assistantName=copilotDisplayName(businessName,profileName);
- // Read only the name for this authorized workspace. The parent keys Copilot by
- // workspace and user, so a different workspace cannot reuse a previous name.
- useEffect(()=>{
-  let cancelled=false;
-  const sb=getSupabase();
-  if(sb)void (async()=>{
-   try{
-    const {data,error}=await sb.from('business_profiles').select('display_name').eq('business_id',businessId).maybeSingle();
-    if(!cancelled&&!error)setProfileName(typeof data?.display_name==='string'?data.display_name:null);
-   }catch{/* Workspace name remains available if the optional profile cannot load. */}
-  })();
-  return()=>{cancelled=true;};
- },[businessId]);
+ const assistantName=copilotDisplayName(businessName,null);
  const [language,setLanguage]=useState<'bn'|'en'>('en');
  const [modelChoice,setModelChoice]=useState<CopilotChoice|null>(null);
  const [noticeLanguage,setNoticeLanguage]=useState<'bn'|'en'>('bn');

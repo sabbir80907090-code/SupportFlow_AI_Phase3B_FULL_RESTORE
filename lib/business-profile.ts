@@ -15,6 +15,13 @@ export type ProfileImage='logo'|'cover';
 export function emptyBusinessProfile(name=''):BusinessProfile{
  return {display_name:name,category:'',bio:'',phone:'',email:'',address:'',hours:'',website:'',facebook:'',instagram:'',linkedin:'',youtube:'',whatsapp:''};
 }
+/** Resolve the saved customer-facing name of this exact workspace.
+ * The original workspace name is a fallback only when no profile exists. */
+export function workspaceDisplayName(row:{name:unknown;business_profiles?:unknown}):string{
+ const relation=Array.isArray(row.business_profiles)?(row.business_profiles.length===1?row.business_profiles[0]:null):row.business_profiles;
+ const display=relation&&typeof relation==='object'?(relation as Record<string,unknown>).display_name:null;
+ return (typeof display==='string'?display.trim():'')||(typeof row.name==='string'?row.name.trim():'');
+}
 export function normalizeProfileLink(key:ProfilePlatform,value:string):string{
  const raw=value.trim();if(!raw)return '';
  const label=profilePlatforms.find(p=>p.key===key)!;

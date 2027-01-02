@@ -1,6 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {createClient} from '@supabase/supabase-js';
 import {db} from '@/lib/support-telegram-connect';
+import {workspaceDisplayName} from '@/lib/business-profile';
 import {canUseCopilot} from '@/lib/copilot-access';
 import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrderCount,normalizeIdentifier,isRecipientIdentifier,phoneVariants,isOutOfStock,sameWorkspaceName,namedWorkspaceSuffix,type Approval,type StockEvidence} from '@/lib/admin-copilot';
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
@@ -146,16 +147,17 @@ function productDraftReply(ctx:Context,input:BusinessInput,reply?:string){
 // model/user-supplied tenant ID is used to select records.
 async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:BusinessInput){
  if(!READ_TASKS.has(input.task))return fail('Unsupported read tool.');
- const {data:workspace,error}=await ctx.userDb.from('businesses').select('name').eq('id',ctx.businessId).maybeSingle();
- if(error||typeof workspace?.name!=='string')return fail('Selected workspace could not be verified.',409);
- if(workspaceHint!==null&&!sameWorkspaceName(workspaceHint,workspace.name)){
-  const reply=input.language==='bn'?'বর্তমানে নির্বাচিত Workspace: '+workspace.name+'। অন্য Workspace-এর তথ্য দেখাতে হলে আগে সেটি নির্বাচন করুন বা বর্তমান Workspace-এর নাম নিশ্চিত করুন।':'Selected workspace: '+workspace.name+'. Switch to the requested workspace or confirm the selected name.';
+ const {data:workspace,error}=await ctx.userDb.from('businesses').select('name,business_profiles(display_name)').eq('id',ctx.businessId).maybeSingle();
+ if(error||!workspace||typeof workspace.name!=='string')return fail('Selected workspace could not be verified.',409);
+ const name=workspaceDisplayName(workspace);
+ if(workspaceHint!==null&&!sameWorkspaceName(workspaceHint,name)){
+  const reply=input.language==='bn'?'বর্তমানে নির্বাচিত Workspace: '+name+'। অন্য Workspace-এর তথ্য দেখাতে হলে আগে সেটি নির্বাচন করুন বা বর্তমান Workspace-এর নাম নিশ্চিত করুন।':'Selected workspace: '+name+'. Switch to the requested workspace or confirm the selected name.';
   return NextResponse.json({reply,targets:[],kind:'clarify'},{headers});
  }
  try{
   const result=await previewBusiness(ctx,input);
   if(result.kind!=='business-read')return fail('Unsafe tool result.',503);
-  return NextResponse.json(withReadContext(ctx,{...result,reply:'Workspace: '+workspace.name+' · '+result.reply},input),{headers});
+  return NextResponse.json(withReadContext(ctx,{...result,reply:'Workspace: '+name+' · '+result.reply},input),{headers});
  }catch(e){return fail(e instanceof Error?e.message:'Verified read unavailable.',409)}
 }
 async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,topics:string[]=[]){
@@ -236,9 +238,10 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics,selection)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
    if(intent.action==='business-write'){
     // Explicit workspace scope must match the selected, authenticated workspace.
-    const {data:workspace,error}=await ctx.userDb.from('businesses').select('name').eq('id',ctx.businessId).maybeSingle();
-    if(error||typeof workspace?.name!=='string')return fail('Selected workspace could not be verified.',409);
-    if(intent.workspace!==null&&!sameWorkspaceName(intent.workspace,workspace.name))return localReply(intent.input.language==='bn'?'অন্য Workspace-এ পরিবর্তন করতে আগে সেটি নির্বাচন করুন।':'Switch to the requested workspace before preparing a change.');
+    const {data:workspace,error}=await ctx.userDb.from('businesses').select('name,business_profiles(display_name)').eq('id',ctx.businessId).maybeSingle();
+    if(error||!workspace||typeof workspace.name!=='string')return fail('Selected workspace could not be verified.',409);
+    const name=workspaceDisplayName(workspace);
+    if(intent.workspace!==null&&!sameWorkspaceName(intent.workspace,name))return localReply(intent.input.language==='bn'?'অন্য Workspace-এ পরিবর্তন করতে আগে সেটি নির্বাচন করুন।':'Switch to the requested workspace before preparing a change.');
     if(intent.input.task==='product-add'&&(!intent.input.value||!intent.input.amount)){
      if(!['owner','admin'].includes(String(ctx.role)))return localReply(intent.input.language==='bn'?'পণ্য যোগ করতে Owner বা Admin হতে হবে।':'Only an owner or admin may add products.');
      return productDraftReply(ctx,intent.input);
@@ -246,7 +249,7 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
     try{
      const result=await previewBusiness(ctx,intent.input);
      if(result.kind!=='business-preview')return fail('Unsafe tool result.',503);
-     return NextResponse.json({...result,reply:'Workspace: '+workspace.name+' · '+result.reply},{headers});
+     return NextResponse.json({...result,reply:'Workspace: '+name+' · '+result.reply},{headers});
     }catch(e){return localReply(e instanceof Error?e.message:'Could not prepare the change.');}
    }
    if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
