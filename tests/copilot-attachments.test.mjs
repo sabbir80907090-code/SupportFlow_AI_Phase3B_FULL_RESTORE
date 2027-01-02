@@ -67,3 +67,10 @@ test('custom provider receives OpenAI-compatible media through the validated tra
  assert.equal(result.reply,'Frame analysis');assert.equal(result.videoMode,'frames');assert.equal(calls.length,1);
  assert.equal(calls[0].base,'https://api.example.com/v1');assert.equal(calls[0].endpoint,'chat/completions');assert.equal(calls[0].body.model,'vendor/model:free');assert.ok(JSON.stringify(calls[0].body).includes(jpeg));assert.ok(!JSON.stringify(calls[0].body).includes(video));
 });
+test('local video preparation uses bounded decode, seek and file-read timeouts and disposes the player',()=>{
+ const client=source('../lib/copilot-attachment-client.ts');
+ assert.match(client,/File reading timed out/);
+ assert.match(client,/eventReady\(v,'seeked',5000\)/);
+ assert.match(client,/document\.body\.appendChild\(v\)/);
+ assert.match(client,/v\.remove\(\);URL\.revokeObjectURL\(url\)/);
+});

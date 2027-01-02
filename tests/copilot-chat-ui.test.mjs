@@ -25,12 +25,12 @@ test('chat layout retains keyboard and explicit confirmation paths, compact hist
  assert.match(ui,/ask\(\{action:'approve',tokens\}\)/);
  assert.match(ui,/ask\(\{action:'business-approve',token:approval.token\}\)/);
 });
-test('model and API key picker lives beside Tools in the message composer, not in the header',()=>{
+test('model and API key picker lives beside the plus menu in the message composer, not in the header',()=>{
  const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
  const header=ui.slice(ui.indexOf('<header className="copilot-chat-header">'),ui.indexOf('</header>',ui.indexOf('<header className="copilot-chat-header">')));
  const toolbar=ui.slice(ui.indexOf('className="copilot-composer-toolbar"'),ui.indexOf('className="copilot-send-button"'));
  assert.doesNotMatch(header,/<CopilotModelPicker/);
- assert.match(toolbar,/className="copilot-tools-button"[\s\S]*?<CopilotModelPicker/);
+ assert.match(toolbar,/className="copilot-attachment-trigger"[\s\S]*?<CopilotModelPicker/);
  assert.equal((ui.match(/<CopilotModelPicker\b/g)||[]).length,1);
  assert.match(toolbar,/value=\{modelChoice\}.*onChange=\{setModelChoice\}/);
 });
@@ -120,16 +120,30 @@ test('compact composer grows from one row and uses a centered reading column',()
  assert.match(css,/\.copilot-composer-inner\s*\{[^}]*display:grid/);
 });
 
-test('composer keeps Tools and Model together on the left, with the microphone adjacent to Send on the right',()=>{
+test('composer keeps Plus and Model together on the left, with the microphone adjacent to Send on the right',()=>{
  const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
  const toolbar=ui.slice(ui.indexOf('className="copilot-composer-toolbar"'),ui.indexOf('className="copilot-send-button"'));
  assert.match(toolbar,/<CopilotModelPicker[\s\S]*?\/>[\s\S]*?<\/div>\s*<VoiceTypingControl/);
- assert.match(css,/\.copilot-composer-inner \.copilot-tools-button\{grid-row:2;grid-column:2/);
- assert.match(css,/\.copilot-composer-inner \.copilot-model-anchor\{grid-row:2;grid-column:3/);
- assert.match(css,/\.copilot-composer-input\{grid-row:2;grid-column:4/);
- assert.match(css,/\.copilot-composer-inner \.voice-typing-control\{grid-row:2;grid-column:5/);
- assert.match(css,/\.copilot-composer-inner \.copilot-send-button\{grid-row:2;grid-column:6/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-attachment-trigger\{grid-row:2;grid-column:1/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-model-anchor\{grid-row:2;grid-column:2/);
+ assert.match(css,/\.copilot-composer-input\{grid-row:2;grid-column:3/);
+ assert.match(css,/\.copilot-composer-inner \.voice-typing-control\{grid-row:2;grid-column:4/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-send-button\{grid-row:2;grid-column:5/);
  assert.match(css,/\.copilot-model-anchor\{[^}]*margin-left:0/);
  assert.match(css,/\.copilot-model-menu\{[^}]*left:0;right:auto/);
+});
+
+test('single plus menu exposes camera, photos, files and tools without a separate Tools trigger',()=>{
+ const ui=readFileSync(new URL('../components/admin-copilot.tsx',import.meta.url),'utf8');
+ const toolbar=ui.slice(ui.indexOf('className="copilot-composer-toolbar"'),ui.indexOf('className="copilot-send-button"'));
+ assert.doesNotMatch(toolbar,/className="copilot-tools-button"/);
+ assert.match(ui,/id="copilot-attachment-menu"[^>]*role="menu"/);
+ for(const label of ['Camera','Photos','Files','Tools'])assert.ok(ui.includes("tr('"+label+"',"));
+ assert.match(ui,/ref=\{cameraInput\}[^>]*capture="environment"/);
+ assert.match(ui,/ref=\{photoInput\}[^>]*accept=\{INBOX_MEDIA_ACCEPT\}[^>]*className="hidden"/);
+ assert.doesNotMatch(ui,/ref=\{photoInput\}[^>]*multiple/);
+ assert.match(ui,/ref=\{fileInput\}[^>]*multiple/);
+ assert.match(ui,/setAttachmentMenuOpen\(false\);setToolsOpen\(true\)/);
+ assert.match(ui,/aria-haspopup="menu"/);
 });

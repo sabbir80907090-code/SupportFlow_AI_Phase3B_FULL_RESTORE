@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen,Pencil,FileText,Film} from 'lucide-react';
+import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen,Pencil,FileText,Camera,Image as ImageIcon,Paperclip} from 'lucide-react';
 import {CopilotBusinessTools,BusinessItems,type BusinessApproval,type BusinessItem} from './copilot-business-tools';
 import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
@@ -10,6 +10,7 @@ import {CopilotModelPicker,type CopilotChoice} from './copilot-model-picker';
 import {useVoiceTyping,VoiceTypingControl,VoiceTypingStatus} from './voice-typing';
 import {ATTACHMENT_MAX_COUNT,ATTACHMENT_REQUEST_LIMIT,type Attachment} from '@/lib/copilot-attachments';
 import {prepareCopilotAttachment} from '@/lib/copilot-attachment-client';
+import {INBOX_MEDIA_ACCEPT} from '@/lib/inbox-media';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
@@ -39,7 +40,9 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  const [results,setResults]=useState<Result[]>([]),[stockContext,setStockContext]=useState(false),[guided,setGuided]=useState(false);
  const [identifier,setIdentifier]=useState(''),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[now,setNow]=useState(0);
  const [attachments,setAttachments]=useState<Attachment[]>([]),[filePreparing,setFilePreparing]=useState(false),[attachmentError,setAttachmentError]=useState('');
- const fileInput=useRef<HTMLInputElement>(null);
+ const fileInput=useRef<HTMLInputElement>(null),cameraInput=useRef<HTMLInputElement>(null),photoInput=useRef<HTMLInputElement>(null);
+ const [attachmentMenuOpen,setAttachmentMenuOpen]=useState(false);
+ const attachmentMenu=useRef<HTMLDivElement>(null);
  const [lastRequest,setLastRequest]=useState<{request:Request;label:string}|null>(null);
  const [approvalUncertain,setApprovalUncertain]=useState(false);
  const [readContext,setReadContext]=useState<string|null>(null);
@@ -104,6 +107,23 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
   if(guided)guidedInput.current?.focus();
  },[guided]);
  useEffect(()=>{
+  if(!attachmentMenuOpen)return;
+  const items=()=>Array.from(attachmentMenu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')??[]);
+  items()[0]?.focus({preventScroll:true});
+  const onKey=(event:KeyboardEvent)=>{
+   if(event.key==='Escape'){event.preventDefault();setAttachmentMenuOpen(false);toolsTrigger.current?.focus();return;}
+   if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+   const buttons=items();if(!buttons.length)return;
+   const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
+   event.preventDefault();
+   const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:event.key==='ArrowDown'?(index+1)%buttons.length:(index<=0?buttons.length-1:index-1);
+   buttons[next]?.focus({preventScroll:true});
+  };
+  const dismiss=(event:PointerEvent)=>{if(event.target instanceof Node&&!attachmentMenu.current?.contains(event.target)&&!toolsTrigger.current?.contains(event.target))setAttachmentMenuOpen(false);};
+  document.addEventListener('keydown',onKey);document.addEventListener('pointerdown',dismiss);
+  return()=>{document.removeEventListener('keydown',onKey);document.removeEventListener('pointerdown',dismiss);};
+ },[attachmentMenuOpen]);
+ useEffect(()=>{
   if(!toolsOpen&&!guided)return;
   const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setToolsOpen(false);setGuided(false);toolsTrigger.current?.focus();}};
   const dismiss=(event:PointerEvent)=>{
@@ -125,11 +145,11 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
   historyPane.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true});
  },[historyOpen]);
  useEffect(()=>{
-  if(!historyOpen||toolsOpen||guided||modelOpen||confirming||renameId)return;
+  if(!historyOpen||attachmentMenuOpen||toolsOpen||guided||modelOpen||confirming||renameId)return;
   const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setHistoryOpen(false);historyTrigger.current?.focus();}};
   document.addEventListener('keydown',dismiss);
   return()=>document.removeEventListener('keydown',dismiss);
- },[historyOpen,toolsOpen,guided,modelOpen,confirming,renameId]);
+ },[historyOpen,attachmentMenuOpen,toolsOpen,guided,modelOpen,confirming,renameId]);
  async function askRaw(payload:object){
   const sb=getSupabase();if(!sb)throw Error('Workspace unavailable.');
   const {data:{session}}=await sb.auth.getSession();if(!session)throw Error('Sign in again.');
@@ -253,7 +273,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  async function run(request:Request,label:string){
   if(lock.current||!mayDiscard())return;
   voice.cancel();lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
-  setModelOpen(false);setToolsOpen(false);setCopyStatus('');setCopiedIndex(null);setLastRequest(request.action==='attachment-analysis'?null:{request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
+  setAttachmentMenuOpen(false);setModelOpen(false);setToolsOpen(false);setCopyStatus('');setCopiedIndex(null);setLastRequest(request.action==='attachment-analysis'?null:{request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
   try{
    const data=await ask(request) as Preview;
    if(request.action==='attachment-analysis'){setAttachments([]);setAttachmentError('');setCommand('');}
@@ -268,7 +288,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  }
  function clearConversation(focusComposer=true){
   voice.cancel();
-  cancelRename();setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setModelOpen(false);setToolsOpen(false);
+  cancelRename();setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setAttachmentMenuOpen(false);setModelOpen(false);setToolsOpen(false);
   setAttachments([]);setAttachmentError('');setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
  }
  function reset(){
@@ -277,7 +297,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  }
  // A timer never discards local work or an unconfirmed action. The next
  // explicit prompt opens a new server thread; existing history stays untouched.
- const protectedWork=Boolean(voice.active||attachments.length||filePreparing||command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||preview?.productDraft||approvalUncertain||error||historyError);
+ const protectedWork=Boolean(voice.active||attachments.length||filePreparing||command.trim()||identifier.trim()||message.trim()||guided||attachmentMenuOpen||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||preview?.productDraft||approvalUncertain||error||historyError);
  useEffect(()=>{
   function checkIdle(){
    if(!shouldStartNewCopilotChat({now:Date.now(),lastActivityAt:lastActivity.current,hasChat:Boolean(threadId||turns.length),protectedWork:protectedWork||lock.current||Boolean(copilotRoot.current?.querySelector('dialog[open]'))}))return;
@@ -369,7 +389,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  return <section ref={copilotRoot} lang={language} className="copilot-section copilot-chat-shell" onPointerDownCapture={markActivity} onPointerMoveCapture={markActivity} onKeyDownCapture={markActivity} onInputCapture={markActivity} onWheelCapture={markActivity} onTouchMoveCapture={markActivity} onScrollCapture={markActivity}>
   <header className="copilot-chat-header">
    <div className="flex min-w-0 items-center gap-2.5">
-    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{if(renameBusy)return;voice.cancel();cancelRename();setHistoryQuery('');setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
+    <button type="button" ref={historyTrigger} className="copilot-icon-button copilot-history-trigger" aria-label={tr('Open chat history','চ্যাট হিস্টোরি খুলুন')} title={tr('Chat history','চ্যাট হিস্টোরি')} aria-expanded={historyOpen} aria-controls="copilot-history" onClick={()=>{if(renameBusy)return;voice.cancel();cancelRename();setHistoryQuery('');setAttachmentMenuOpen(false);setModelOpen(false);setToolsOpen(false);setGuided(false);setHistoryOpen(v=>!v);}}><Menu size={22}/></button>
     <span className="copilot-brand-mark"><Sparkles size={19}/></span>
     <div className="min-w-0"><p className="truncate text-sm font-bold tracking-tight" title={assistantName}>{assistantName}</p></div>
    </div>
@@ -451,7 +471,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
       {selectable&&<input type={preview?.single?'radio':'checkbox'} name="copilot-recipient" aria-label={t.name} checked={checked&&!result&&available(t,now)} disabled={Boolean(busy)||!available(t,now)||Boolean(result)||approvalUncertain} onChange={()=>toggle(t.id)} className="mt-1 h-5 w-5 shrink-0 accent-brand"/>}
       <span className="min-w-0 flex-1"><strong className="block break-words font-semibold">{t.name}</strong><span className="mt-0.5 block break-all text-xs leading-5 text-subtle">{t.channel} · {t.recipient}</span>{t.label&&<span className="mt-1 block break-words text-sm font-semibold text-brand">{t.label}</span>}</span>
      </label>
-     {t.text&&<div className="rounded-lg border border-line bg-panel p-3"><div className="mb-1 flex flex-wrap items-center justify-between gap-1"><p className="text-xs font-semibold text-subtle">{tr('Message preview','মেসেজের প্রিভিউ')}</p>{preview?.kind==='message'&&t.token&&!result&&!approvalUncertain&&<button type="button" className="min-h-11 text-sm font-semibold text-brand hover:underline" disabled={Boolean(busy)} onClick={()=>{setIdentifier(t.id);setMessage(t.text);setModelOpen(false);setToolsOpen(true);setGuided(true);guidedInput.current?.focus();}}>{tr('Edit draft','মেসেজ সম্পাদনা')}</button>}</div><p className="whitespace-pre-wrap break-words text-sm leading-6">{t.text}</p></div>}
+     {t.text&&<div className="rounded-lg border border-line bg-panel p-3"><div className="mb-1 flex flex-wrap items-center justify-between gap-1"><p className="text-xs font-semibold text-subtle">{tr('Message preview','মেসেজের প্রিভিউ')}</p>{preview?.kind==='message'&&t.token&&!result&&!approvalUncertain&&<button type="button" className="min-h-11 text-sm font-semibold text-brand hover:underline" disabled={Boolean(busy)} onClick={()=>{setIdentifier(t.id);setMessage(t.text);setAttachmentMenuOpen(false);setModelOpen(false);setToolsOpen(true);setGuided(true);guidedInput.current?.focus();}}>{tr('Edit draft','মেসেজ সম্পাদনা')}</button>}</div><p className="whitespace-pre-wrap break-words text-sm leading-6">{t.text}</p></div>}
      {t.blocked||selectable&&!t.token?<p className="flex items-start gap-2 text-sm text-amber-800 dark:text-amber-200"><AlertCircle size={16} className="mt-0.5 shrink-0"/>{blockedReason(t)}</p>:null}
      {result&&<div className={'flex items-start gap-2 text-sm font-semibold '+(accepted(result)?'text-emerald-700 dark:text-emerald-300':'text-amber-800 dark:text-amber-200')}>{accepted(result)?<CheckCircle2 size={18} className="shrink-0"/>:<AlertCircle size={18} className="shrink-0"/>}<span>{status(result)}{result.error&&<details className="mt-1 text-xs font-normal"><summary>{tr('Details','বিস্তারিত')}</summary>{result.error}</details>}</span></div>}
     </div>})}
@@ -466,6 +486,10 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
     </div>
     <div className="copilot-composer">
      <div className="copilot-composer-anchor">
+      {attachmentMenuOpen&&<div ref={attachmentMenu} id="copilot-attachment-menu" className="copilot-attachment-menu" role="menu" aria-label={tr('Add to message','মেসেজে যুক্ত করুন')} onBlur={e=>{if(e.relatedTarget instanceof Node&&!e.currentTarget.contains(e.relatedTarget)&&!toolsTrigger.current?.contains(e.relatedTarget))setAttachmentMenuOpen(false);}}>
+       {([{icon:Camera,label:tr('Camera','ক্যামেরা'),input:cameraInput},{icon:ImageIcon,label:tr('Photos','ছবি ও ভিডিও'),input:photoInput},{icon:Paperclip,label:tr('Files','ফাইল'),input:fileInput}]).map(({icon:Icon,label,input})=><button key={label} type="button" role="menuitem" className="copilot-attachment-menu-item" disabled={disabled||attachments.length>=ATTACHMENT_MAX_COUNT} onClick={()=>{setAttachmentMenuOpen(false);toolsTrigger.current?.focus({preventScroll:true});input.current?.click();}}><span className="copilot-attachment-menu-icon"><Icon size={19}/></span><span>{label}</span></button>)}
+       <button type="button" role="menuitem" className="copilot-attachment-menu-item" disabled={disabled} onClick={()=>{setAttachmentMenuOpen(false);setToolsOpen(true);setGuided(false);}}><span className="copilot-attachment-menu-icon"><SlidersHorizontal size={19}/></span><span>{tr('Tools','টুলস')}</span></button>
+      </div>}
       {(toolsOpen||guided)&&<div ref={toolsPanel} id="copilot-tools-panel" className="copilot-tools-panel" role="region" aria-label={tr('Copilot tools','Copilot টুলস')}>
        <div className="copilot-menu-heading"><div><p className="font-semibold">{tr('Copilot tools','Copilot টুলস')}</p><p className="text-xs text-subtle">{tr('Choose a guided business task.','নির্দিষ্ট ব্যবসার কাজ বেছে নিন।')}</p></div><button type="button" className="copilot-icon-button" aria-label={tr('Close tools','টুলস বন্ধ করুন')} onClick={()=>{setToolsOpen(false);setGuided(false);toolsTrigger.current?.focus();}}><X size={18}/></button></div>
     {!guided&&<>
@@ -485,6 +509,8 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
 
       </div>}
      <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();submitComposer();}}>
+      <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-label={tr('Take a photo','ছবি তুলুন')} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/>
+      <input ref={photoInput} type="file" accept={INBOX_MEDIA_ACCEPT} className="hidden" tabIndex={-1} aria-label={tr('Choose photos or videos','ছবি বা ভিডিও বেছে নিন')} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/>
       <input ref={fileInput} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.pdf,.txt,.csv" className="sr-only" tabIndex={-1} aria-label={tr('Choose attachment files','ফাইল বেছে নিন')} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/>
       {(attachments.length>0||filePreparing||attachmentError)&&<div className="copilot-attachment-preview">
        <div className="flex flex-wrap gap-2">{attachments.map((a,i)=><div key={i} className="copilot-attachment-card">
@@ -498,7 +524,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
       </div>}
       <label htmlFor="copilot-command" className="sr-only">{tr('Ask '+assistantName,assistantName+'-কে নির্দেশ দিন')}</label>
       <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&!voice.isActive()&&(command.trim()||attachments.length))e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
-      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" className="copilot-attachment-trigger" aria-label={tr('Attach files','ফাইল যুক্ত করুন')} title={tr('Attach image, video or document','ছবি, ভিডিও বা ডকুমেন্ট যুক্ত করুন')} disabled={disabled||voice.active||attachments.length>=ATTACHMENT_MAX_COUNT} onClick={()=>{setToolsOpen(false);setModelOpen(false);setGuided(false);fileInput.current?.click();}}><Plus size={21}/></button><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled||voice.active} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled||voice.active} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><VoiceTypingControl voice={voice} disabled={disabled||confirming} language={language} onOpen={()=>{setToolsOpen(false);setGuided(false);setModelOpen(false);}}/><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||voice.active||(!command.trim()&&!attachments.length)}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
+      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-attachment-trigger" aria-label={tr('Add attachments and tools','ফাইল ও টুলস যুক্ত করুন')} title={tr('Add attachments and tools','ফাইল ও টুলস যুক্ত করুন')} aria-haspopup="menu" aria-controls={toolsOpen||guided?'copilot-tools-panel':'copilot-attachment-menu'} aria-expanded={attachmentMenuOpen||toolsOpen||guided} disabled={disabled||voice.active} onClick={()=>{if(attachmentMenuOpen||toolsOpen||guided){setAttachmentMenuOpen(false);setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setAttachmentMenuOpen(true);}}}><Plus size={22}/></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled||voice.active} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setAttachmentMenuOpen(false);setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><VoiceTypingControl voice={voice} disabled={disabled||confirming} language={language} onOpen={()=>{setAttachmentMenuOpen(false);setToolsOpen(false);setGuided(false);setModelOpen(false);}}/><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||voice.active||(!command.trim()&&!attachments.length)}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
      </form>
      </div>
      <VoiceTypingStatus voice={voice} language={language}/>
