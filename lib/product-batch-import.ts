@@ -23,3 +23,21 @@ export async function runImportBatch(rows:ImportRow[],save:(row:ImportRow)=>Prom
   report(row);
  }
 }
+
+export type ImportSummary={title:string;detail:string;complete:boolean;remaining:number};
+export function summarizeImportBatch(pendingBefore:number,results:ImportRow[],stopped:boolean):ImportSummary{
+ const added=results.filter(r=>r.saved&&r.result!=='existing');
+ const existing=results.filter(r=>r.saved&&r.result==='existing').length;
+ const failed=results.filter(r=>!r.saved).length;
+ const photoWarnings=added.filter(r=>r.warning).length;
+ const remaining=Math.max(0,pendingBefore-added.length-existing);
+ const title=added.length?`${added.length} product${added.length===1?'':'s'} added successfully`:'No new products added';
+ const detail=[
+  existing?`${existing} existing / skipped`:'',
+  failed?`${failed} need review or failed`:'',
+  remaining?`${remaining} remaining`:'',
+  photoWarnings?`${photoWarnings} added without a photo`:'',
+  stopped?'Stopped':'',
+ ].filter(Boolean).join(' · ');
+ return {title,detail,complete:remaining===0&&!stopped,remaining};
+}

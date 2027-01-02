@@ -107,6 +107,17 @@ test('website import can discard an unsaved preview and return to the catalogue'
  assert.match(importer,/disabled=\{busy\}[^>]*onClick=\{cancelImport\}/);
  assert.match(code,/function cancelImport\(\)/);
  assert.match(code,/setActiveTool\(null\);setImportVersion\(version=>version\+1\)/);
- assert.match(code,/<ProductUrlImport key=\{businessId\+':'\+importVersion\} businessId=\{businessId\} onSaved=\{refresh\} onCancel=\{cancelImport\}/);
+ assert.match(code,/<ProductUrlImport key=\{businessId\+':'\+importVersion\} businessId=\{businessId\} onSaved=\{refresh\} onCancel=\{cancelImport\} onFinished=\{finishImport\}/);
  assert.match(importer,/Stop after current product/);
+});
+
+test('completed import rows leave the preview, and a catalogue-level status survives closing',()=>{
+ const importer=readFileSync(new URL('../components/product-url-import.tsx',import.meta.url),'utf8');
+ assert.match(importer,/\{pending.map\(row=>/);
+ assert.match(importer,/summarizeImportBatch\(pending.length,results,stop.current\)/);
+ assert.match(importer,/onFinished\(summary\)/);
+ assert.match(code,/function finishImport\(summary:ImportSummary\)/);
+ assert.match(code,/if\(summary.complete\)/);
+ assert.match(code,/aria-label="Dismiss import notification"/);
+ assert.match(code,/role="status"[^>]*aria-live="polite"/);
 });

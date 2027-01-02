@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 const source=readFileSync(new URL('../lib/product-batch-import.ts',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const {productIssue,importPayload,runImportBatch}=new Function(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';return {productIssue,importPayload,runImportBatch}')();
+const {productIssue,importPayload,runImportBatch,summarizeImportBatch}=new Function(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';return {productIssue,importPayload,runImportBatch,summarizeImportBatch:typeof summarizeImportBatch==="undefined"?undefined:summarizeImportBatch}')();
 const row=(id,selected=true)=>({id,selected,saved:false,error:'',warning:'',product:{name:'Product '+id,price:'12.50',currency:'BDT',stock_quantity:'2',description:'Details',sku:'',category:'',imageUrl:'',sourceUrl:'https://shop.example/p'}});
 test('selected subset only; already saved and unchecked rows are never written',async()=>{
  const rows=[row('one'),row('two',false),{...row('three'),saved:true}];const writes=[],results=[];
@@ -27,4 +27,30 @@ test('unknown or invalid facts cannot silently become zero, but explicit zero is
 });
 test('stop after current item prevents remaining writes',async()=>{
  let stop=false;const writes=[];await runImportBatch([row('a'),row('b')],async r=>{writes.push(r.id);stop=true},()=>{},()=>stop);assert.deepEqual(writes,['a']);
+});
+
+test('all preview products resolved closes the importer and reports actual added count',()=>{
+ const results=[{...row('a'),saved:true,result:'added'},{...row('b'),saved:true,result:'existing'}];
+ const summary=summarizeImportBatch(2,results,false);
+ assert.equal(summary.complete,true);
+ assert.equal(summary.title,'1 product added successfully');
+ assert.match(summary.detail,/1 existing/);
+ assert.equal(summary.remaining,0);
+});
+test('partial selection, failed products and stopped batches retain the preview',()=>{
+ const added={...row('a'),saved:true,result:'added',warning:'Added without a photo.'};
+ const failed={...row('b'),error:'Needs review'};
+ const partial=summarizeImportBatch(3,[added,failed],false);
+ assert.equal(partial.complete,false);assert.equal(partial.remaining,2);
+ assert.match(partial.detail,/1 need review or failed/);
+ assert.match(partial.detail,/1 added without a photo/);
+ assert.match(partial.detail,/2 remaining/);
+ assert.equal(summarizeImportBatch(2,[added],false).complete,false);
+ assert.equal(summarizeImportBatch(1,[added],true).complete,false);
+});
+test('only duplicates never claims that any new product was added',()=>{
+ const summary=summarizeImportBatch(1,[{...row('a'),saved:true,result:'existing'}],false);
+ assert.equal(summary.complete,true);
+ assert.equal(summary.title,'No new products added');
+ assert.match(summary.detail,/1 existing/);
 });
