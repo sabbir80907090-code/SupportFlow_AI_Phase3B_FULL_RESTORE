@@ -248,7 +248,7 @@ test('Moderator RPC is server-only, checks the actor and keeps direct RLS intact
 
 test('POST checks real membership for every role and queues only a matching approved reply',async()=>{
  const {ctx,db}=setup();
- const queued=[],discovered=[],chosenModels=[];
+ const queued=[],discovered=[],chosenModels=[],mediaCalls=[];
  db.support_ai_api_keys=[
   {id:uuid(80),business_id:A,label:'Business OpenAI',provider:'openai',model:'configured-model',enabled:true,priority:1,key_ciphertext:'business-cipher'},
   {id:uuid(81),business_id:A,label:'Disabled key',provider:'gemini',model:'configured-model',enabled:false,priority:2,key_ciphertext:'disabled-cipher'},
@@ -272,6 +272,7 @@ test('POST checks real membership for every role and queues only a matching appr
   '@/lib/support-telegram-connect':{db:()=>server},
   '@/lib/support-channel-credentials':{decryptChannelCredential:(cipher,id)=>{assert.equal(cipher,'business-cipher');assert.equal(id,uuid(80));return 'mock-provider-key';}},
   '@/lib/support-ai-model-discovery':{discoverAiModels:async(provider,key)=>{assert.equal(provider,'openai');assert.equal(key,'mock-provider-key');discovered.push(provider);return {models:['gpt-5-mini','gpt-5','gpt-5-pro','gpt-4.1','gpt-4.1-mini'],discoveredAt:'2026-12-30T00:00:00Z'};}},
+  '@/lib/copilot-attachment-provider':{analyzeAttachments:async(_db,workspace,command,attachments,selection)=>{mediaCalls.push({workspace,command,attachments,selection});return {reply:'Read-only analysis',videoMode:null,truncated:false};}},
   '@/lib/admin-copilot-provider':{interpretCommand:async(_db,_workspace,command,_stock,_topics,selection)=>{
    if(selection)chosenModels.push(selection);
    if(command==='কয় টি product আছে maxxn এ'||command==='কয় টি product আছে other এ')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
@@ -305,6 +306,14 @@ test('POST checks real membership for every role and queues only a matching appr
  const models=await post({action:'models-discover',keyId:uuid(80)});assert.equal(models.status,200);
  const available=await models.json();assert.equal(available.choices.length,4);assert.equal(available.choices[0].model,'gpt-5-pro');assert.doesNotMatch(JSON.stringify(available),/mock-provider-key|business-cipher/);
  const pick=available.choices[0];
+ const file={kind:'text',name:'sample.txt',mime:'text/plain',data:Buffer.from('Test only').toString('base64')};
+ const mediaInput={action:'attachment-analysis',command:'Summarize this file',attachments:[file],modelSelection:pick.token};
+ const media=await post(mediaInput);assert.equal(media.status,200);assert.deepEqual(await media.json(),{reply:'Read-only analysis',videoMode:null,truncated:false,targets:[],kind:'attachment-analysis'});
+ assert.equal(mediaCalls[0].workspace,A);assert.deepEqual(mediaCalls[0].selection,{keyId:uuid(80),provider:'openai',model:'gpt-5-pro'});assert.equal(queued.length,0);
+ assert.equal((await post({...mediaInput,attachments:[{...file,data:'invalid'}]})).status,400);
+ assert.equal((await post(mediaInput,B)).status,403);
+ assert.equal((await post({...mediaInput,modelSelection:pick.token+'forged'})).status,409);
+ assert.equal(mediaCalls.length,1);
  const selectedResponse=await post({action:'preview',command:'Could you give me the total number of saved products, please?',modelSelection:pick.token});
  assert.equal(selectedResponse.status,200);assert.deepEqual(chosenModels[0],{keyId:uuid(80),provider:'openai',model:'gpt-5-pro'});
  assert.equal((await post({action:'preview',command:'Could you give me the total number of saved products, please?',modelSelection:pick.token+'forged'})).status,409);

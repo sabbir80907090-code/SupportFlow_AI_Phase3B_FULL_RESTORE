@@ -3,14 +3,15 @@ import type {AiProvider} from './support-ai-model-discovery';
 type Actor={businessId:string;userId:string;secret:string};
 export type ModelSelection={keyId:string;provider:AiProvider;model:string};
 const TTL=8*60*60_000;
-const providers=new Set(['gemini','openai','anthropic']);
+const providers=new Set(['gemini','openai','anthropic','custom']);
 const idPattern=/^[a-zA-Z0-9._:-]{2,100}$/;
+const customId=(value:string)=>/^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{1,99}$/.test(value)&&!value.split('/').some(p=>!p||p==='.'||p==='..');
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const canChooseCopilotModel=(role:unknown)=>role==='owner'||role==='admin';
 function valid(selection:unknown):selection is ModelSelection{
  if(!selection||typeof selection!=='object')return false;
  const s=selection as ModelSelection;
- return typeof s.keyId==='string'&&uuid.test(s.keyId)&&typeof s.provider==='string'&&providers.has(s.provider)&&typeof s.model==='string'&&idPattern.test(s.model);
+ return typeof s.keyId==='string'&&uuid.test(s.keyId)&&typeof s.provider==='string'&&providers.has(s.provider)&&typeof s.model==='string'&&(s.provider==='custom'?customId(s.model):idPattern.test(s.model));
 }
 const mac=(body:string,secret:string)=>createHmac('sha256',secret).update('bartacare-copilot-model:v1:'+body).digest('base64url');
 export function signModelSelection(selection:ModelSelection,actor:Actor,now=Date.now()){
@@ -32,6 +33,7 @@ export function readModelSelection(token:unknown,actor:Actor,now=Date.now()):Mod
 // Rank only real provider-returned IDs. Family/tier and version are suggestions,
 // not claims about benchmark results, price or actual generation availability.
 export function rankCopilotChoices(provider:AiProvider,available:string[]):string[]{
+ if(provider==='custom')return [...new Set(available.filter(m=>typeof m==='string'&&customId(m)))];
  const score=(model:string)=>{
   const s=model.toLowerCase();
   const tier=provider==='gemini'?(/\bpro\b/.test(s)?3:/lite/.test(s)?1:/flash/.test(s)?2:0):

@@ -1,8 +1,9 @@
-type Provider='openai'|'anthropic'|'gemini';
+type Provider='openai'|'anthropic'|'gemini'|'custom';
 type Lang='en'|'bn';
 const cap=(part:string)=>/^(gpt|ai|api)$/i.test(part)?part.toUpperCase():part.charAt(0).toUpperCase()+part.slice(1);
 export function modelDisplay(provider:Provider,model:string,language:Lang){
  const tr=(en:string,bn:string)=>language==='bn'?bn:en;
+ if(provider==='custom')return {name:model,hint:tr('Listed by your custom API provider','কাস্টম API প্রদানকারীর তালিকা থেকে')};
  const id=model.toLowerCase();
  let name=model.split('-').map(cap).join(' ');
  if(provider==='anthropic'){

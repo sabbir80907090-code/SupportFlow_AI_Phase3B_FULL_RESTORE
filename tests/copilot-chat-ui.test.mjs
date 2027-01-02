@@ -125,11 +125,11 @@ test('composer keeps Tools and Model together on the left, with the microphone a
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
  const toolbar=ui.slice(ui.indexOf('className="copilot-composer-toolbar"'),ui.indexOf('className="copilot-send-button"'));
  assert.match(toolbar,/<CopilotModelPicker[\s\S]*?\/>[\s\S]*?<\/div>\s*<VoiceTypingControl/);
- assert.match(css,/\.copilot-composer-inner \.copilot-tools-button\{grid-row:1;grid-column:1/);
- assert.match(css,/\.copilot-composer-inner \.copilot-model-anchor\{grid-row:1;grid-column:2/);
- assert.match(css,/\.copilot-composer-input\{grid-row:1;grid-column:3/);
- assert.match(css,/\.copilot-composer-inner \.voice-typing-control\{grid-row:1;grid-column:4/);
- assert.match(css,/\.copilot-composer-inner \.copilot-send-button\{grid-row:1;grid-column:5/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-tools-button\{grid-row:2;grid-column:2/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-model-anchor\{grid-row:2;grid-column:3/);
+ assert.match(css,/\.copilot-composer-input\{grid-row:2;grid-column:4/);
+ assert.match(css,/\.copilot-composer-inner \.voice-typing-control\{grid-row:2;grid-column:5/);
+ assert.match(css,/\.copilot-composer-inner \.copilot-send-button\{grid-row:2;grid-column:6/);
  assert.match(css,/\.copilot-model-anchor\{[^}]*margin-left:0/);
  assert.match(css,/\.copilot-model-menu\{[^}]*left:0;right:auto/);
 });
