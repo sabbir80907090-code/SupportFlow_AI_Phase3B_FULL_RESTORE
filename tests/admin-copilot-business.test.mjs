@@ -277,6 +277,12 @@ test('POST checks real membership for every role and queues only a matching appr
    if(command==='কয় টি product আছে maxxn এ'||command==='কয় টি product আছে other এ')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
    if(command==='Could you give me the total number of saved products, please?')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:null}),command);
    if(command==='I need a catalog total for other workspace')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-count',filter:'all',workspace:'other'}),command);
+   if(command==='Please add a new Green cap'){
+    return load('admin-copilot').parseIntent(JSON.stringify({action:'business-write',tool:'product-add',workspace:null,value:'Green cap'}),command);
+   }
+   if(command==='Add a blue bag with price 350 in workspace maxxn'||command==='Add a blue bag with price 350 in workspace other'){
+    return load('admin-copilot').parseIntent(JSON.stringify({action:'business-write',tool:'product-add',workspace:command.endsWith('other')?'other':'maxxn',value:'blue bag',amount:'350'}),command);
+   }
    if(command==='Tell me about Shoe')return load('admin-copilot').parseIntent(JSON.stringify({action:'business-read',tool:'product-detail',identifier:'Shoe',workspace:null}),command);
    throw Error('Provider not needed');
   }}
@@ -355,6 +361,23 @@ test('POST checks real membership for every role and queues only a matching appr
  assert.equal((await noContext.json()).kind,'clarify');
  const namedSmart=await post({action:'preview',command:'how many orders today in other'});
  assert.equal((await namedSmart.json()).kind,'clarify');
+ db.business_members[0].role='admin';
+ const capability=await post({action:'preview',command:'তুমি কি প্রোডাট এড করতে পারবে'});
+ const capabilityData=await capability.json();assert.match(capabilityData.reply,/পণ্যের নাম ও দাম/);assert.equal(capabilityData.kind,'business-draft');assert.equal(capabilityData.productDraft.task,'product-add');
+ const partial=await post({action:'preview',command:'Please add a new Green cap'});const draft=await partial.json();assert.equal(draft.kind,'business-draft');assert.equal(draft.productDraft.value,'Green cap');assert.equal(draft.businessApproval,undefined);
+ const continued=await post({action:'preview',command:'দাম 350, স্টক 5',productDraftContext:draft.productDraftContext});
+ const continuation=await continued.json();assert.equal(continuation.kind,'business-preview');assert.equal(continuation.businessApproval.after.find(x=>x.label==='name').value,'Green cap');
+ const beforeCount=db.business_products.length;
+ const foreignWrite=await post({action:'preview',command:'Add a blue bag with price 350 in workspace other'});
+ assert.equal((await foreignWrite.json()).kind,'clarify');
+ assert.equal(db.business_products.length,beforeCount);
+ const localAdd=await post({action:'preview',command:'নীল জুতা, দাম ১২০০ টাকা, স্টক ২০, যোগ করো'});
+ const localPreview=await localAdd.json();assert.equal(localPreview.kind,'business-preview');assert.equal(db.business_products.length,beforeCount);
+ const modelAdd=await post({action:'preview',command:'Add a blue bag with price 350 in workspace maxxn'});
+ const modelPreview=await modelAdd.json();assert.equal(modelPreview.kind,'business-preview');
+ assert.equal(db.business_products.length,beforeCount);
+ const saved=await post({action:'business-approve',token:modelPreview.businessApproval.token});assert.equal(saved.status,200);assert.equal(db.business_products.length,beforeCount+1);
+ assert.equal(db.business_products.at(-1).name,'blue bag');assert.equal(db.business_products.at(-1).stock_quantity,null);
  const hello=await post({action:'preview',command:'হ্যালো'});
  assert.match((await hello.json()).reply,/BartaCare Copilot/);
  const overview=await post({action:'preview',command:'business overview'});
@@ -464,4 +487,57 @@ test('AI exact detail tools never expose another workspace or mutate data',async
  await assert.rejects(()=>previewBusiness(ctx,{task:'product-detail',identifier:'Foreign'}));
  await assert.rejects(()=>previewBusiness(ctx,{task:'order-status',identifier:'#200001'}));
  assert.ok(calls.every(c=>c.mode==='read'));
+});
+
+test('agent product add previews complete fields, preserves unknown stock, saves verified once',async()=>{
+ const {ctx,db,calls}=setup();
+ const p=await previewBusiness(ctx,{task:'product-add',value:'Blue shoe',amount:'1200',category:'Shoes',sku:'BLUE-1',details:'Canvas',currency:'BDT'});
+ assert.equal(p.kind,'business-preview');
+ assert.equal(db.business_products.length,2);
+ assert.ok(calls.every(c=>c.mode==='read'));
+ assert.equal(p.businessApproval.after.find(x=>x.label==='stock_quantity').value,'—');
+ await approveBusiness(ctx,p.businessApproval.token);
+ await approveBusiness(ctx,p.businessApproval.token);
+ assert.equal(db.business_products.length,3);
+ assert.deepEqual(db.business_products[2].stock_quantity,null);
+ assert.equal(db.business_products[2].price,1200);
+ assert.equal(db.business_products[2].name,'Blue shoe');
+ assert.equal(db.business_products[2].is_active,true);
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-add',value:'Blue shoe',amount:'1200',sku:'BLUE-1'}),/matching product/);
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-add',value:'No price'}));
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-add',value:'Bad stock',amount:'5',stock:'1.5'}));
+});
+test('agent product edit only touches supplied fields, rejects stale identity and moderator access',async()=>{
+ const {ctx,db}=setup();
+ db.business_products[0].description='Original description';db.business_products[0].category=null;db.business_products[0].is_active=true;
+ db.business_products[0].image_path='preserve.jpg';
+ const p=await previewBusiness(ctx,{task:'product-edit',identifier:'SHOE',value:'New shoe',stock:'0'});
+ assert.equal(db.business_products[0].name,'Shoe');
+ await approveBusiness(ctx,p.businessApproval.token);
+ assert.equal(db.business_products[0].name,'New shoe');
+ assert.equal(db.business_products[0].price,100);
+ assert.equal(db.business_products[0].description,'Original description');
+ assert.equal(db.business_products[0].image_path,'preserve.jpg');
+ const stale=await previewBusiness(ctx,{task:'product-edit',identifier:'SHOE',amount:'220'});
+ db.business_products[0].updated_at='2027-01-02';
+ await assert.rejects(()=>approveBusiness(ctx,stale.businessApproval.token),/Record changed/);
+ const q=await previewBusiness(ctx,{task:'product-add',value:'Another',amount:'10'});
+ db.business_members[0].role='agent';
+ await assert.rejects(()=>approveBusiness(ctx,q.businessApproval.token),/owner or admin/i);
+ await assert.rejects(()=>previewBusiness(ctx,{task:'product-add',value:'Another',amount:'10'}),/owner or admin/i);
+});
+
+test('product chat draft accepts labeled follow-up only and is not an approval',()=>{
+ const {signProductDraft,readProductDraft,continueProductDraft}=load('copilot-product-draft');
+ const {ctx}=setup();
+ const token=signProductDraft({task:'product-add',value:'নীল জুতা',language:'bn'},ctx);
+ const prior=readProductDraft(token,ctx);
+ const next=continueProductDraft(prior,'দাম ১২০০ টাকা, স্টক ২০');
+ assert.deepEqual(next,{task:'product-add',value:'নীল জুতা',language:'bn',amount:'1200',stock:'20'});
+ assert.equal(continueProductDraft(prior,'অর্ডার কত আছে'),null);
+ assert.equal(continueProductDraft(prior,'দাম 1200, cancel order #123'),null);
+ assert.throws(()=>readProductDraft(token,{...ctx,businessId:B}));
+ assert.throws(()=>readProductDraft(token+'x',ctx));
+ assert.throws(()=>readProductDraft(token,ctx,Date.now()+601000));
+ assert.throws(()=>readBusinessTicket(token,ctx));
 });

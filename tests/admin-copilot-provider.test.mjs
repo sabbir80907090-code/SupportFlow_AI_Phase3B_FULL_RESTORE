@@ -59,3 +59,32 @@ test('selected model failures identify rate limits, access, timeout and invalid 
   await assert.rejects(mod.interpretCommand(db,'selected-workspace','Explain this request',false,[],selection),e=>{assert.match(e.message,pattern);assert.doesNotMatch(e.message,/private-secret|mock-secret/);return true});
  }
 });
+
+test('model can propose only explicit, copied business writes and no arbitrary fields',()=>{
+ const raw={action:'business-write',tool:'product-add',workspace:null,value:'নীল জুতা',amount:'১২০০',stock:'২০'};
+ const command='নীল জুতা, দাম ১২০০ টাকা, স্টক ২০, যোগ করো';
+ const intent=helpers.parseIntent(JSON.stringify(raw),command);
+ assert.equal(intent.action,'business-write');
+ assert.deepEqual(intent.input,{task:'product-add',language:'bn',value:'নীল জুতা',amount:'১২০০',stock:'২০'});
+ assert.throws(()=>helpers.parseIntent(JSON.stringify({...raw,amount:'900'}),command));
+ assert.throws(()=>helpers.parseIntent(JSON.stringify({...raw,business_id:'foreign'}),command));
+ assert.throws(()=>helpers.parseIntent(JSON.stringify({...raw,tool:'delete_all'}),command));
+ const title={action:'business-write',tool:'order-confirm',workspace:null,identifier:'100001'};
+ assert.equal(helpers.parseIntent(JSON.stringify(title),'অর্ডার 100001 কনফার্ম করে দাও').input.identifier,'100001');
+ assert.throws(()=>helpers.parseIntent(JSON.stringify({...title,identifier:'10000'}),'অর্ডার 100001 কনফার্ম করে দাও'));
+});
+
+test('all supported management proposals preserve exact values, scope and missing details',()=>{
+ const parse=(tool,fields,command)=>helpers.parseIntent(JSON.stringify({action:'business-write',tool,workspace:null,...fields}),command);
+ assert.deepEqual(parse('price',{identifier:'Blue shoe',value:'1200'},'Make Blue shoe price 1200').input,{task:'price',language:'en',identifier:'Blue shoe',value:'1200'});
+ assert.equal(parse('product-edit',{identifier:'Blue shoe',stock:'0'},'Blue shoe stock should be 0').input.stock,'0');
+ assert.equal(parse('order-create',{details:'Blue shoe x 1',amount:'1200'},'Create order for Blue shoe x 1, total 1200').input.details,'Blue shoe x 1');
+ assert.equal(parse('order-cancel',{identifier:'#1234'},'Cancel order #1234').input.identifier,'#1234');
+ assert.equal(parse('knowledge-add',{value:'Delivery',details:'Dhaka 80 taka'},'Add knowledge Delivery: Dhaka 80 taka').input.details,'Dhaka 80 taka');
+ assert.equal(parse('knowledge-edit',{identifier:'Delivery',value:'Delivery policy',details:'Dhaka 90 taka'},'Edit Delivery to Delivery policy: Dhaka 90 taka').input.value,'Delivery policy');
+ assert.equal(parse('knowledge-delete',{identifier:'Delivery'},'Delete knowledge Delivery').input.identifier,'Delivery');
+ assert.equal(parse('ai-enabled',{value:'false'},'AI বন্ধ করো').input.value,'false');
+ assert.throws(()=>parse('ai-enabled',{value:'true'},'AI বন্ধ করো'));
+ assert.equal(parse('ai-prompt',{details:'Respond in Bengali'},'Set AI instructions: Respond in Bengali').input.details,'Respond in Bengali');
+ assert.equal(parse('product-add',{value:'Green cap'},'Add Green cap').input.amount,undefined);
+});

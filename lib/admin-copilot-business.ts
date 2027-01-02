@@ -13,6 +13,7 @@ const ttl=600000;
 const categories=['General','FAQ','Policies','Business Information','Shipping','Products','Other'];
 const orderFields='id,order_number,customer_id,product_details,total_amount,currency,status';
 const productFields='id,name,sku,price,currency,stock_quantity,updated_at';
+const fullProductFields=productFields+',description,category,is_active';
 const kbFields='id,title,category,content,updated_at';
 const settingsFields='enabled,system_prompt,updated_at';
 const text=(v:unknown,max:number,optional=false)=>{
@@ -264,6 +265,16 @@ async function read(ctx:Ctx,input:BusinessInput){
  }
  throw Error('Unsupported read action.');
 }
+// Avoid repeat manual creates without a distinct SKU. The catalogue's unique
+// SKU constraint remains authoritative; a retry of the same approval uses its ID.
+async function ensureNewProduct(ctx:Ctx,after:Row){
+ let q=scope(ctx,'business_products','id');
+ if(typeof after.sku==='string'&&after.sku)q=q.eq('sku',after.sku);
+ else q=q.eq('name',after.name).eq('currency',after.currency);
+ const {data,error}=await q.limit(1);
+ if(error||!data)throw Error('Could not check for existing products.');
+ if(data.length)throw Error('A matching product already exists. Edit it, or use a distinct SKU for a variant.');
+}
 export async function previewBusiness(ctx:Ctx,input:BusinessInput){
  if(!input||typeof input.task!=='string')throw Error('Select a business task.');
  if(READ_TASKS.has(input.task))return read(ctx,input);
@@ -278,6 +289,28 @@ export async function previewBusiness(ctx:Ctx,input:BusinessInput){
   const before=await match(ctx,'orders',orderFields,input.identifier,['order_number']);
   if(task==='order-confirm'&&before.status!=='pending'||task==='order-cancel'&&!['pending','confirmed'].includes(String(before.status)))throw Error('Order status does not allow this action.');
   return signed(ctx,{task,id:String(before.id),before,after:{status:task==='order-confirm'?'confirmed':'cancelled'}},'Review order status change. It does not send messages, refund payment, or change stock.');
+ }
+ if(task==='product-add'||task==='product-edit'){
+  const member=await scope(ctx,'business_members','role').eq('user_id',ctx.userId).maybeSingle();
+  if(member.error||!['owner','admin'].includes(String(member.data?.role)))throw Error('Only an owner or admin may add or edit product details.');
+  const creating=task==='product-add';
+  const before=creating?null:await match(ctx,'business_products',fullProductFields,input.identifier,['sku','name']);
+  const after:Row={};
+  if(creating||input.value!==undefined)after.name=text(input.value,160);
+  if(creating||input.amount!==undefined)after.price=amount(input.amount);
+  if(creating||input.currency!==undefined){const c=text(input.currency||'BDT',3).toUpperCase();if(!/^[A-Z]{3}$/.test(c))throw Error('Use a three-letter currency.');after.currency=c;}
+  if(creating||input.stock!==undefined)after.stock_quantity=amount(input.stock,true,true);
+  for(const [field,value,max] of [['sku',input.sku,80],['category',input.category,100],['description',input.details,5000]] as const){
+   if(creating||value!==undefined)after[field]=value===undefined?null:text(value,max,true)||null;
+  }
+  if(creating||input.active!==undefined){
+   if(input.active!==undefined&&!['true','false'].includes(input.active))throw Error('Choose an active or inactive product.');
+   after.is_active=input.active!=='false';
+  }
+  if(!Object.keys(after).length)throw Error('Specify at least one product field to change.');
+  if(creating)await ensureNewProduct(ctx,after);
+  const bn=input.language==='bn';
+  return signed(ctx,{task,id:before?String(before.id):randomUUID(),before,after},creating?(bn?'নতুন পণ্যটি যাচাই করুন। অনুমোদনের পর Products-এ সেভ হবে।':'Review the new product. It will be saved to Products only after approval.'):(bn?'পণ্যের পরিবর্তন যাচাই করুন। ছবি ও আগের অর্ডার অপরিবর্তিত থাকবে।':'Review the catalogue change. Existing photos and orders are unchanged.'));
  }
  if(task==='price'||task==='stock'){
   const before=await match(ctx,'business_products',productFields,input.identifier,['sku','name']);
@@ -303,9 +336,10 @@ export async function approveBusiness(ctx:Ctx,token:unknown){
  const t=readBusinessTicket(token,ctx);
  const member=await scope(ctx,'business_members','role').eq('user_id',ctx.userId).maybeSingle();
  if(member.error||!canUseCopilot(member.data?.role))throw Error('Copilot access changed.');
+ if((t.task==='product-add'||t.task==='product-edit')&&!['owner','admin'].includes(String(member.data?.role)))throw Error('Only an owner or admin may add or edit product details.');
  const done=(detail:string)=>({reply:detail,kind:'business-read',targets:[],items:[item('Record ID',t.id),...(t.before?.name?[item('Product',t.before.name)]:[]),...(t.before?.order_number?[item('Order',t.before.order_number)]:[]),...(t.task==='knowledge-delete'?[item('Deleted article',t.before?.title??t.id)]:show(t.after))]});
- const table=t.task.startsWith('order-')?'orders':t.task==='price'||t.task==='stock'?'business_products':t.task.startsWith('knowledge-')?'knowledge_articles':'support_ai_settings';
- const fields=table==='orders'?orderFields:table==='business_products'?productFields:table==='knowledge_articles'?kbFields:settingsFields;
+ const table=t.task.startsWith('order-')?'orders':t.task==='price'||t.task==='stock'||t.task==='product-add'||t.task==='product-edit'?'business_products':t.task.startsWith('knowledge-')?'knowledge_articles':'support_ai_settings';
+ const fields=table==='orders'?orderFields:table==='business_products'?(t.task==='product-add'||t.task==='product-edit'?fullProductFields:productFields):table==='knowledge_articles'?kbFields:settingsFields;
  const key=table==='support_ai_settings'?'business_id':'id';
  const current=async()=>{const {data,error}=await scope(ctx,table,fields).eq(key,t.id).maybeSingle();if(error)throw Error('Cannot verify record.');return data as Row|null;};
  const row=await current();
@@ -323,6 +357,7 @@ export async function approveBusiness(ctx:Ctx,token:unknown){
   if(error)throw Error('Copilot change not confirmed. Check the record and refresh the preview.');
  }else if(t.before===null){
   if(row)throw Error('Record changed. Make a fresh preview.');
+  if(t.task==='product-add')await ensureNewProduct(ctx,t.after);
   const {error}=t.task==='order-create'
    ?await ctx.userDb.rpc('copilot_create_manual_order',{p_business_id:ctx.businessId,p_order_id:t.id,p_customer_id:t.after.customer_id,p_product_details:t.after.product_details,p_total_amount:t.after.total_amount,p_currency:t.after.currency})
    :await ctx.userDb.from(table).insert({...t.after,business_id:ctx.businessId,[key]:t.id});
@@ -334,8 +369,11 @@ export async function approveBusiness(ctx:Ctx,token:unknown){
    if(call.error){const actual=await current();if(!actual||!matches(actual,t.after))throw Error(t.task==='order-cancel'?'Cancel could not be confirmed. Cancel migration must be installed; check Orders.':'Confirm could not be verified; check Orders.');}
   }else{
    const base=ctx.userDb.from(table);
-   const q=(t.task==='knowledge-delete'?base.delete():base.update({...t.after,updated_at:new Date().toISOString()})).eq('business_id',ctx.businessId).eq(key,t.id).eq('updated_at',t.before.updated_at).select(key);
-   const {data,error}=await q;
+   let q=(t.task==='knowledge-delete'?base.delete():base.update({...t.after,updated_at:new Date().toISOString()})).eq('business_id',ctx.businessId).eq(key,t.id).eq('updated_at',t.before.updated_at);
+   if(t.task==='product-edit')for(const [field,value] of Object.entries(t.before)){
+    if(field!=='id'&&field!=='updated_at')q=value===null?q.is(field,null):q.eq(field,value);
+   }
+   const {data,error}=await q.select(key);
    if(error||!data||data.length!==1)throw Error('No verified change. Check the source screen and make a fresh preview.');
   }
  }

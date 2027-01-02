@@ -119,10 +119,17 @@ export function resolveReadFollowUp(raw:string,previous:BusinessInput|null,now=D
  if(follow.kind==='report')return {task:'report',language:lang,...dates};
  return null;
 }
+export function isProductAddQuestion(raw:string):boolean{
+ const s=normalize(raw);
+ return /^(?:(?:তুমি|আপনি) (?:কি|কী) )?(?:(?:নতুন )?(?:পণ্য|প্রোডাক্ট|প্রডাক্ট|প্রোডাট) (?:যোগ|অ্যাড|এড) (?:করতে পারবে|করতে পারবেন|করতে পারো|করতে পারেন|করো|করুন)|(?:can you |could you |how do i )?add (?:a |new )?products?)$/.test(s);
+}
 export function simpleConversation(raw:string):string|null{
  const s=normalize(raw),bn=language(raw)==='bn';
+ if(isProductAddQuestion(raw)){
+  return bn?'হ্যাঁ, Owner বা Admin হলে পণ্য যোগ করতে পারি। পণ্যের নাম ও দাম বলুন; স্টক, SKU, ক্যাটাগরি ও বিবরণ থাকলে সেগুলোও দিন। যেমন: “নীল জুতা, দাম ১২০০ টাকা, স্টক ২০, যোগ করো”। সবকিছু যাচাই করে অনুমোদনের জন্য দেখাব।':'Yes, for an owner or admin. Tell me the product name and price, plus stock, SKU, category and description if known. For example: “add product | Blue shoes | 1200 | 20”. I’ll show you a preview before saving.';
+ }
  if(/^(?:hi|hello|hey|হ্যালো|হাই|আসসালামু আলাইকুম|আসসালামুয়ালাইকুম|আসসালামুয়ালাইকুম|কেমন আছ(?:ো|েন)?|how are you|help|what can you do|তুমি কি করতে পারো|তুমি কী করতে পারো|কি করতে পারো|কী করতে পারো|সাহায্য করো|সাহায্য)$/.test(s)){
-  return bn?'আমি আপনার BartaCare Copilot। অর্ডার, পণ্য, কাস্টমার ও ব্যবসার রিপোর্ট যাচাই করে জানাতে পারি। যেমন: "আজকের কনফার্ম অর্ডার কয়টা?", "ব্যবসার অবস্থা কেমন?", তারপর "গতকাল?"। কোনো মেসেজ বা ব্যবসার পরিবর্তনের আগে আপনার অনুমোদন লাগবে।':'I’m your BartaCare Copilot. Ask about orders, products, customers and verified business reports. Try “How many confirmed orders today?”, “Business overview”, then “Yesterday?”. Messages and business changes always require your approval.';
+  return bn?'আমি আপনার BartaCare Copilot, ব্যবসার AI Agent। পণ্য যোগ ও সম্পাদনা, অর্ডার তৈরি ও কনফার্ম, Knowledge আপডেট, কাস্টমারকে মেসেজের খসড়া এবং যাচাইকৃত ব্যবসার রিপোর্ট প্রস্তুত করতে পারি। যেমন: "আজকের কনফার্ম অর্ডার কয়টা?", "ব্যবসার অবস্থা কেমন?", তারপর "গতকাল?"। কোনো মেসেজ বা ব্যবসার পরিবর্তনের আগে আপনার অনুমোদন লাগবে।':'I’m your BartaCare Copilot, a business AI agent. I can prepare product additions and edits, order changes, knowledge updates, customer message drafts and verified business reports. Try “How many confirmed orders today?”, “Business overview”, then “Yesterday?”. Messages and business changes always require your approval.';
  }
  if(/^(?:thanks|thank you|ধন্যবাদ|অনেক ধন্যবাদ)$/.test(s))return bn?'স্বাগতম! আর কোনো ব্যবসার তথ্য জানতে চাইলে বলুন।':'You’re welcome! Ask me any other business question.';
  return null;
