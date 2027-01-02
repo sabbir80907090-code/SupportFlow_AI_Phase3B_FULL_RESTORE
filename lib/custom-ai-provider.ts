@@ -13,10 +13,15 @@ export function isPublicCustomAddress(ip:string){
  return family===4?!blocked4.check(ip,'ipv4'):family===6&&global6.check(ip,'ipv6')&&!blocked6.check(ip,'ipv6');
 }
 export function normalizeCustomBaseUrl(value:unknown){
- if(typeof value!=='string'||value.length>2048||!/^https:\/\//i.test(value)||/[?#\\\s]/.test(value))throw Error('Enter a public HTTPS API base URL without credentials, query or fragment');
- const raw=value.match(/^https:\/\/([^/]+)(\/.*)?$/i);
+ const invalid='Enter a public HTTPS API base URL without credentials, query or fragment';
+ if(typeof value!=='string'||value.length>2048)throw Error(invalid);
+ // A pasted URL can contain invisible surrounding whitespace (e.g. NBSP).
+ // Trim only the edges; validate the entire remaining destination as before.
+ const cleaned=value.trim();
+ if(!/^https:\/\//i.test(cleaned)||/[?#\\\s]/.test(cleaned))throw Error(invalid);
+ const raw=cleaned.match(/^https:\/\/([^/]+)(\/.*)?$/i);
  if(!raw||raw[1].includes('@')||raw[1].includes(':')||raw[2]?.split('/').some(p=>p==='.'||p==='..'||!/^[A-Za-z0-9._~-]*$/.test(p)))throw Error('Use a canonical public HTTPS API base URL without custom ports');
- const u=new URL(value),host=u.hostname;
+ const u=new URL(cleaned),host=u.hostname;
  if(u.protocol!=='https:'||u.username||u.password||u.port||isIP(host)||!host.includes('.')||host.endsWith('.')||!/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/i.test(host)||/\.(?:local|internal|localhost|test|invalid|onion|home|arpa)$/i.test(host))throw Error('Use a public HTTPS API hostname');
  return u.origin+u.pathname.replace(/\/+$/,'');
 }

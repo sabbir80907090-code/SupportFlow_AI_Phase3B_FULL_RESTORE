@@ -71,7 +71,7 @@ test('create custom key verifies discovered exact text model and saves metadata 
   '@/lib/support-ai-model-discovery':{discoverAiModels:async(provider,key,limit,url)=>{calls.push(['discover',provider,key,url]);return {models:['vendor/model'],recommended:'vendor/model'}}},
   '@/lib/custom-ai-provider':{...custom,verifyCustomTextModel:async(url,key,model)=>{calls.push(['verify',url,key,model]);if(!verifyOk)throw Error('fixture verification failed');}}
  });
- const body={label:'Custom',provider:'custom',providerName:'Example provider',baseUrl:'https://api.example.com/v1/',apiKey:'sk-custom-secret',model:'vendor/model',businessId:'foreign'};
+ const body={label:'Custom',provider:'custom',providerName:'Example provider',baseUrl:'https://api.example.com/v1/\u00a0',apiKey:'sk-custom-secret',model:'vendor/model',businessId:'foreign'};
  const post=input=>route.POST(new Request('https://app.example.com/api/ai/keys',{method:'POST',body:JSON.stringify(input)}));
  allowed=false;assert.equal((await post(body)).status,401);assert.equal(calls.length,0);allowed=true;
  assert.equal((await post({...body,provider:'openai',apiKey:'sk-bl-test-example'})).status,400);assert.equal(calls.length,0);
@@ -113,4 +113,29 @@ test('official mode auto-detects without a manual provider dropdown and refuses 
  assert.match(ui,/const providerReady=customMode\|\|Boolean\(detectedProvider\)/);
  assert.doesNotMatch(ui,/aria-label="Choose API provider"/);
  assert.match(ui,/suggestLoading\|\|knownCustom\|\|!providerReady/);
+});
+
+test('Custom API base URL tolerates surrounding clipboard whitespace but rejects embedded whitespace and unsafe syntax',()=>{
+ const clean='https://api.bazaarlink.ai/v1';
+ for(const url of [clean,' '+clean+' ','\u00a0'+clean+'\u00a0','\t'+clean+'\n','\ufeff'+clean+'\ufeff'])assert.equal(custom.normalizeCustomBaseUrl(url),clean);
+ for(const url of ['https://api.bazaarlink.ai/v 1','https://api.bazaarlink.ai/\u00a0v1','https://api.bazaarlink.ai/v1?x=1 ',' https://user@api.bazaarlink.ai/v1',' https://127.0.0.1/v1 ','https://api.bazaarlink.ai/v1#fragment\n','https://api.bazaarlink.ai/..\/v1','https://api.bazaarlink.ai/v1\\x'])assert.throws(()=>custom.normalizeCustomBaseUrl(url),JSON.stringify(url));
+});
+
+test('Find models normalizes a pasted Custom URL before sending the test credential to the provider',async()=>{
+ const calls=[];
+ const route=load('../app/api/ai/keys/suggest-models/route.ts',{
+  'next/server':{NextResponse:Response},
+  '@/lib/support-telegram-connect':{authorizedBusiness:async()=>({businessId:'fixture'}),failure:(error,status=400)=>Response.json({error},{status})},
+  '@/lib/ai-provider-detection':load('../lib/ai-provider-detection.ts'),
+  '@/lib/custom-ai-provider':custom,
+  '@/lib/support-ai-model-discovery':{discoverAiModels:async(provider,key,limit,url)=>{calls.push({provider,key,url});return {models:['qwen/qwen3.7-flash:free'],recommended:'qwen/qwen3.7-flash:free'}}},
+  '@/lib/copilot-model-selection':load('../lib/copilot-model-selection.ts')
+ });
+ const body={provider:'custom',providerName:'BazaarLink',baseUrl:'https://api.bazaarlink.ai/v1\u00a0',apiKey:'fixture-key'};
+ const post=payload=>route.POST(new Request('https://fixture.invalid/api/ai/keys/suggest-models',{method:'POST',body:JSON.stringify(payload)}));
+ const res=await post(body);
+ assert.equal(res.status,200);assert.deepEqual((await res.json()).models,['qwen/qwen3.7-flash:free']);
+ assert.deepEqual(calls,[{provider:'custom',key:'fixture-key',url:'https://api.bazaarlink.ai/v1'}]);
+ assert.equal((await post({...body,baseUrl:'https://api.bazaarlink.ai/v1?token=fixture '})).status,400);
+ assert.equal(calls.length,1);
 });
