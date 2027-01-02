@@ -19,7 +19,7 @@ test('Account home shows sign-in email once in the account card, not a redundant
  assert.equal((home.match(/\{email\|\|'Email unavailable'\}/g)||[]).length,1);
  assert.match(home,/aria-label="Account identity"/);
 });
-test('Account and corner menu show login identity only; no personal display name wiring',()=>{
+test('Account has login identity and corner menu shows business name, never personal display name',()=>{
  const ui=read('components/account-settings.tsx'),menu=read('components/account-menu.tsx'),page=read('app/page.tsx');
  assert.doesNotMatch(ui,/\{name\|\|/);
  assert.doesNotMatch(menu,/\{name\}/);

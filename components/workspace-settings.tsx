@@ -9,9 +9,9 @@ import {TeamInvitations} from '@/components/team-invitations';
 import {CourierConnections} from '@/components/courier-connections';
 
 type SettingsSection='profile'|'account'|'team'|'courier';
-type Props={businessId:string;businessName:string;userId:string;email:string;role:'owner'|'admin'|'agent';initialSection?:SettingsSection|null;onBusinessNameSaved:(name:string)=>void};
+type Props={businessId:string;businessName:string;userId:string;email:string;role:'owner'|'admin'|'agent';initialSection?:SettingsSection|null;onBusinessNameSaved:(name:string)=>void;onBusinessLogoChanged:()=>void};
 
-export function WorkspaceSettings({businessId,businessName,userId,email,role,initialSection=null,onBusinessNameSaved}:Props){
+export function WorkspaceSettings({businessId,businessName,userId,email,role,initialSection=null,onBusinessNameSaved,onBusinessLogoChanged}:Props){
  const canManage=role==='owner'||role==='admin';
  const roleLabel=role==='owner'?'Owner':role==='admin'?'Admin':'Support agent';
  const [section,setSection]=useState<SettingsSection|null>(initialSection);
@@ -23,7 +23,7 @@ export function WorkspaceSettings({businessId,businessName,userId,email,role,ini
  },[section]);
  if(section)return <div className="mx-auto w-full max-w-3xl space-y-4">
   {section!=='account'&&<button ref={backTrigger} type="button" onClick={()=>{returnFocus.current=section;setSection(null);}} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold hover:border-brand"><ArrowLeft size={17}/> Back to Settings</button>}
-  {section==='profile'&&<BusinessProfile key={businessId+':'+userId} businessId={businessId} businessName={businessName} canEdit={canManage} onNameSaved={onBusinessNameSaved}/>}
+  {section==='profile'&&<BusinessProfile key={businessId+':'+userId} businessId={businessId} businessName={businessName} canEdit={canManage} onNameSaved={onBusinessNameSaved} onLogoChanged={onBusinessLogoChanged}/>}
   {section==='account'&&<AccountSettings key={userId} userId={userId} email={email} onBack={()=>{returnFocus.current=section;setSection(null);}}/>}
   {section==='team'&&<TeamInvitations businessId={businessId} role={role}/>}
   {section==='courier'&&<CourierConnections businessId={businessId} canManage={canManage}/>}

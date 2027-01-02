@@ -25,7 +25,7 @@ async function preparePhoto(file:File,kind:ProfileImage):Promise<Blob>{
   throw Error('Could not compress this image below 1 MB.');
  }finally{image.close();}
 }
-export function BusinessProfile({businessId,businessName,canEdit,onNameSaved}:{businessId:string;businessName:string;canEdit:boolean;onNameSaved:(name:string)=>void}){
+export function BusinessProfile({businessId,businessName,canEdit,onNameSaved,onLogoChanged}:{businessId:string;businessName:string;canEdit:boolean;onNameSaved:(name:string)=>void;onLogoChanged:()=>void}){
  const [saved,setSaved]=useState<Profile>(()=>emptyBusinessProfile(businessName)),[draft,setDraft]=useState<Profile>(()=>emptyBusinessProfile(businessName));
  const [loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [photos,setPhotos]=useState<Partial<Record<ProfileImage,string>>>({}),[photoLoading,setPhotoLoading]=useState(true),[photoError,setPhotoError]=useState(''),[photoBusy,setPhotoBusy]=useState<ProfileImage|null>(null);
@@ -95,6 +95,7 @@ export function BusinessProfile({businessId,businessName,canEdit,onNameSaved}:{b
     const {error}=await bucket.remove([path(kind)]);if(error)throw Error('Photo could not be removed.');
     assignPhoto(kind,null);
    }
+   if(kind==='logo')onLogoChanged();
    if(alive.current)setNotice(labelFor(kind)+(file?' updated.':' removed.'));
   }catch(e){if(alive.current)setPhotoError(e instanceof Error?e.message:'Photo update failed.');}
   finally{lock.current=false;if(alive.current)setPhotoBusy(null)}
