@@ -91,7 +91,7 @@ test('setup route restricts owner/admin, scopes sites and credential metadata, r
   },
   async rpc(name,args){calls.push([name,args]);return {data:true,error:null}}
  };
- const route=moduleFrom('../app/api/website/orders/setup/route.ts',{'next/server':nextServer,'@/lib/website-order-input':inputModule,'@/lib/telegram-server':{adminDb:()=>db}});
+ const route=moduleFrom('../app/api/website/orders/setup/route.ts',{'next/server':nextServer,'@/lib/website-order-input':inputModule,'@/lib/telegram-server':{adminDb:()=>db},'@/lib/support-channel-credentials':{encryptChannelCredential(){throw Error('unexpected encryption')}}});
  const oldUrl=process.env.NEXT_PUBLIC_SUPABASE_URL,oldKey=process.env.SUPABASE_SERVICE_ROLE_KEY;
  const headers={'authorization':'Bearer session-fixture','x-business-id':business,'content-type':'application/json'};
  const get=()=>new Request('https://example.test/api/website/orders/setup',{headers});
@@ -104,15 +104,15 @@ test('setup route restricts owner/admin, scopes sites and credential metadata, r
   role='admin';
   const response=await route.GET(get());
   assert.equal(response.status,200);
-  assert.deepEqual(await response.json(),{connections:[{id:site,websiteUrl:'https://fixture.invalid/',status:'active',enabled:true,updatedAt:'now'}]});
+  assert.deepEqual(await response.json(),{connections:[{id:site,websiteUrl:'https://fixture.invalid/',status:'active',enabled:true,updatedAt:'now',platform:'custom'}]});
   const creds=queries.find(q=>q.table==='website_order_credentials');
-  assert.equal(creds.selected,'connection_id,updated_at');assert.ok(creds.filters.some(([k,v])=>k==='business_id'&&v===business));
+  assert.equal(creds.selected,'connection_id,updated_at,platform');assert.ok(creds.filters.some(([k,v])=>k==='business_id'&&v===business));
   const siteRead=queries.find(q=>q.table==='website_sync_connections');
   assert.ok(siteRead.filters.some(([k,v])=>k==='business_id'&&v===business));
   assert.equal((await route.POST(post({connectionId:site,action:'rotate',businessId:'wrong'}))).status,400);
   const created=await route.POST(post({connectionId:site,action:'rotate'}));assert.equal(created.status,200);
   const createdBody=await created.json();assert.match(createdBody.secret,/^bcwo_[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual(calls[0],['configure_website_order_webhook',{p_business_id:business,p_connection_id:site,p_actor_id:user,p_token_hash:hashWebsiteOrderToken(createdBody.secret)}]);
+  assert.deepEqual(calls[0],['configure_website_order_platform',{p_business_id:business,p_connection_id:site,p_actor_id:user,p_token_hash:hashWebsiteOrderToken(createdBody.secret),p_platform:'custom',p_signing_ciphertext:null}]);
   const disabled=await (await route.POST(post({connectionId:site,action:'disable'}))).json();
   assert.equal(disabled.enabled,false);assert.equal('secret' in disabled,false);assert.equal(calls[1][1].p_token_hash,null);
  }finally{
