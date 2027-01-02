@@ -5,8 +5,8 @@ import {createPortal} from 'react-dom';
 import {ChevronRight,LogOut,UserRound} from 'lucide-react';
 
 type Position={left:number;top:number;width:number;maxHeight:number};
-type Props={email:string;onOpenProfile:()=>void;onLogout:()=>void};
-export function AccountMenu({email,onOpenProfile,onLogout}:Props){
+type Props={name:string;email:string;onOpenProfile:()=>void;onLogout:()=>void};
+export function AccountMenu({name,email,onOpenProfile,onLogout}:Props){
  const [position,setPosition]=useState<Position|null>(null);
  const trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null),profile=useRef<HTMLButtonElement>(null);
  const id=useId();
@@ -50,7 +50,7 @@ export function AccountMenu({email,onOpenProfile,onLogout}:Props){
   {position&&createPortal(<div ref={panel} id={id} role="group" aria-label="Account menu" style={{position:'fixed',...position}} className="z-[80] overflow-y-auto rounded-xl border border-line bg-panel text-ink shadow-2xl">
    <div className="flex min-w-0 items-center gap-3 border-b border-line p-3">
     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand/10 text-brand"><UserRound size={20} aria-hidden="true"/></span>
-    <div className="min-w-0"><p className="text-xs text-subtle">Signed in as</p><p className="mt-1 break-all text-sm font-semibold">{email||'Email unavailable'}</p></div>
+    <div className="min-w-0"><p className="text-xs text-subtle">Signed in as</p>{name&&<p className="mt-1 break-words text-sm font-semibold">{name}</p>}<p className="mt-1 break-all text-sm font-semibold">{email||'Email unavailable'}</p></div>
    </div>
    <div className="p-1.5">
     <button ref={profile} type="button" onClick={()=>{close(true);onOpenProfile();}} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-canvas focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"><UserRound size={17} aria-hidden="true"/><span>Profile</span><ChevronRight size={16} className="ml-auto text-subtle" aria-hidden="true"/></button>

@@ -9,9 +9,9 @@ import {TeamInvitations} from '@/components/team-invitations';
 import {CourierConnections} from '@/components/courier-connections';
 
 type SettingsSection='profile'|'account'|'team'|'courier';
-type Props={businessId:string;businessName:string;userId:string;email:string;role:'owner'|'admin'|'agent';initialSection?:SettingsSection|null};
+type Props={businessId:string;businessName:string;userId:string;email:string;name:string;role:'owner'|'admin'|'agent';initialSection?:SettingsSection|null};
 
-export function WorkspaceSettings({businessId,businessName,userId,email,role,initialSection=null}:Props){
+export function WorkspaceSettings({businessId,businessName,userId,email,name,role,initialSection=null}:Props){
  const canManage=role==='owner'||role==='admin';
  const roleLabel=role==='owner'?'Owner':role==='admin'?'Admin':'Support agent';
  const [section,setSection]=useState<SettingsSection|null>(initialSection);
@@ -22,9 +22,9 @@ export function WorkspaceSettings({businessId,businessName,userId,email,role,ini
   else if(returnFocus.current){document.getElementById('settings-'+returnFocus.current)?.focus();returnFocus.current=null;}
  },[section]);
  if(section)return <div className="mx-auto w-full max-w-3xl space-y-4">
-  <button ref={backTrigger} type="button" onClick={()=>{returnFocus.current=section;setSection(null);}} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold hover:border-brand"><ArrowLeft size={17}/> Back to Settings</button>
+  {section!=='account'&&<button ref={backTrigger} type="button" onClick={()=>{returnFocus.current=section;setSection(null);}} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold hover:border-brand"><ArrowLeft size={17}/> Back to Settings</button>}
   {section==='profile'&&<BusinessProfile key={businessId+':'+userId} businessId={businessId} businessName={businessName} canEdit={canManage}/>}
-  {section==='account'&&<AccountSettings key={userId} userId={userId} email={email}/>}
+  {section==='account'&&<AccountSettings key={userId} userId={userId} email={email} name={name} onBack={()=>{returnFocus.current=section;setSection(null);}}/>}
   {section==='team'&&<TeamInvitations businessId={businessId} role={role}/>}
   {section==='courier'&&<CourierConnections businessId={businessId} canManage={canManage}/>}
  </div>;
@@ -47,7 +47,7 @@ export function WorkspaceSettings({businessId,businessName,userId,email,role,ini
   </button>
   <button id="settings-account" type="button" onClick={()=>openSection('account')} className="settings-nav-card">
    <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><UserRound size={20}/></span>
-   <span className="min-w-0 flex-1"><span className="block font-bold">Account</span><span className="block text-xs leading-5 text-subtle">Sign-in email and password</span></span>
+   <span className="min-w-0 flex-1"><span className="block font-bold">Account</span><span className="block text-xs leading-5 text-subtle">Personal name, sign-in email and password</span></span>
    <ChevronRight size={19} className="shrink-0 text-subtle" aria-hidden="true"/>
   </button>
   <section aria-labelledby="notification-settings-title" className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
