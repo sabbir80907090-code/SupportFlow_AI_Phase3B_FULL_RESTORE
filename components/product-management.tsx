@@ -1,10 +1,11 @@
 'use client';
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
-import {Trash2,Loader2,Plus,Download,RefreshCw,Package,Search,Pencil,X,SlidersHorizontal,MoreHorizontal} from 'lucide-react';
+import {Trash2,Loader2,Plus,Download,RefreshCw,Package,Search,Pencil,X,SlidersHorizontal,MoreHorizontal,CheckCircle2,Info} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {ProductUrlImport} from '@/components/product-url-import';
 import {WebsiteAutoSync} from '@/components/website-auto-sync';
 import {getSupabase} from '@/lib/supabase';
+import type {ImportSummary} from '@/lib/product-batch-import';
 
 type Product={id:string;name:string;description:string|null;sku:string|null;category:string|null;price:number;currency:string;stock_quantity:number|null;is_active:boolean;image_path:string|null};
 const field='w-full min-w-0 min-h-11 rounded-xl border border-line bg-canvas px-3 py-2.5 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 sm:text-sm';
@@ -108,6 +109,8 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
  const [category,setCategory]=useState('all'),[status,setStatus]=useState('all'),[sort,setSort]=useState('newest');
  const formRef=useRef<HTMLFormElement>(null);
  const [notice,setNotice]=useState('');
+ const [importToast,setImportToast]=useState<ImportSummary|null>(null);
+ useEffect(()=>{if(!importToast)return;const timer=setTimeout(()=>setImportToast(null),10000);return()=>clearTimeout(timer);},[importToast]);
  useEffect(()=>{if(showForm){formRef.current?.scrollIntoView({block:'start',behavior:'smooth'});formRef.current?.querySelector<HTMLInputElement>('input')?.focus({preventScroll:true});}},[showForm,editing]);
  const [photo,setPhoto]=useState<File|null>(null);
  const [preview,setPreview]=useState('');
@@ -129,6 +132,13 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
  function cancelImport(){
   setActiveTool(null);setImportVersion(version=>version+1);
   requestAnimationFrame(()=>importButtonRef.current?.focus());
+ }
+ function finishImport(summary:ImportSummary){
+  setImportToast(summary);
+  if(summary.complete){
+   setActiveTool(current=>current==='import'?null:current);setImportVersion(version=>version+1);
+   requestAnimationFrame(()=>{if(document.activeElement===document.body)importButtonRef.current?.focus({preventScroll:true});});
+  }
  }
  function clearSelection(restoreFocus=false){setSelectedIds(new Set());setSelecting(false);closeListMenu(restoreFocus);}
  async function save(e:React.FormEvent){e.preventDefault();if(!canEdit||busy)return;const db=getSupabase();if(!db)return;const price=Number(form.price),stock=form.stock_quantity.trim()===''?null:Number(form.stock_quantity);if(!form.name.trim()||!form.price.trim()||!Number.isFinite(price)||price<0||(stock!==null&&(!Number.isInteger(stock)||stock<0||stock>2147483647))){setError('Enter a valid name, price and stock quantity');return}setBusy(true);setError('');let imagePath:string|null=editing?(items.find(p=>p.id===editing)?.image_path??null):null;let uploadedPath:string|null=null;if(removePhoto)imagePath=null;if(photo){if(!['image/jpeg','image/png','image/webp'].includes(photo.type)||photo.size>5242880){setError('Select a JPG, PNG or WebP image under 5 MB');setBusy(false);return}const extension=photo.type==='image/png'?'png':photo.type==='image/webp'?'webp':'jpg';uploadedPath=businessId+'/'+crypto.randomUUID()+'.'+extension;const upload=await db.storage.from('business-product-images').upload(uploadedPath,photo,{contentType:photo.type,upsert:false});if(upload.error){setError(upload.error.message);setBusy(false);return}imagePath=uploadedPath;}const payload={image_path:imagePath,name:form.name.trim(),description:form.description.trim()||null,sku:form.sku.trim()||null,category:form.category.trim()||null,price,currency:form.currency.trim().toUpperCase(),stock_quantity:stock,is_active:form.is_active};const result=editing?await db.from('business_products').update(payload).eq('id',editing).eq('business_id',businessId):await db.from('business_products').insert({...payload,business_id:businessId});if(result.error){setError(result.error.message);if(uploadedPath)await db.storage.from('business-product-images').remove([uploadedPath]);}else{const previous=editing?items.find(p=>p.id===editing)?.image_path:null;if(previous&&previous!==imagePath)await db.storage.from('business-product-images').remove([previous]);setPhoto(null);setPreview('');setRemovePhoto(false);setShowForm(false);setEditing(null);setForm({...empty});await refresh();setNotice('Product saved.')}setBusy(false)}
@@ -219,6 +229,13 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
    {busy&&<p role="status" className="text-center text-xs text-subtle">Deleting selected products. Please wait.</p>}
   </div>}
  </dialog>
+ {importToast&&createPortal(<div className="fixed left-1/2 top-4 z-[80] flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-start gap-3 rounded-xl border border-line bg-panel p-4 text-ink shadow-xl">
+  <div role="status" aria-live="polite" aria-atomic="true" className="flex min-w-0 flex-1 items-start gap-3">
+   {importToast.complete?<CheckCircle2 size={22} className="shrink-0 text-emerald-500" aria-hidden="true"/>:<Info size={22} className="shrink-0 text-brand" aria-hidden="true"/>}
+   <div className="min-w-0"><p className="text-sm font-semibold">{importToast.title}</p><p className="mt-1 text-xs text-subtle">{importToast.detail||'Saved to your product catalogue.'}</p></div>
+  </div>
+  <button type="button" aria-label="Dismiss import notification" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-subtle hover:bg-canvas" onClick={()=>setImportToast(null)}><X size={18} aria-hidden="true"/></button>
+ </div>,document.body)}
  <div className="product-catalogue-controls shrink-0 space-y-3">
  <section className="rounded-2xl border border-line bg-panel p-4 sm:p-5">
   <div className="flex items-start gap-3">
@@ -232,7 +249,7 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
   </div>}
   {!canEdit&&<p className="mt-2 text-xs text-subtle">Only owners and admins can edit products.</p>}
  </section>
- {role==='owner'&&<div hidden={activeTool!=='import'}><ProductUrlImport key={businessId+':'+importVersion} businessId={businessId} onSaved={refresh} onCancel={cancelImport}/></div>}
+ {role==='owner'&&<div hidden={activeTool!=='import'}><ProductUrlImport key={businessId+':'+importVersion} businessId={businessId} onSaved={refresh} onCancel={cancelImport} onFinished={finishImport}/></div>}
  {canEdit&&<div hidden={activeTool!=='sync'}><WebsiteAutoSync key={'sync-'+businessId} businessId={businessId} role={role} onSynced={refresh}/></div>}
  {notice&&<p role="status" className="rounded-xl border border-line bg-panel p-3 text-sm">{notice}</p>}
  {error&&<p role="alert" className="rounded-xl border border-rose-500 p-3 text-sm text-rose-500">{error}</p>}
