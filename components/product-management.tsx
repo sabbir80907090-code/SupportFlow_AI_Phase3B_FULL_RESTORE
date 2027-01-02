@@ -97,6 +97,8 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
  const [editing,setEditing]=useState<string|null>(null);
  const [showForm,setShowForm]=useState(false);
  const [activeTool,setActiveTool]=useState<'import'|'sync'|null>(null);
+ const [importVersion,setImportVersion]=useState(0);
+ const importButtonRef=useRef<HTMLButtonElement>(null);
  const [busy,setBusy]=useState(false);
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
@@ -123,6 +125,10 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
  function toggleTool(tool:'import'|'sync'){
   if(busy)return;
   setShowForm(false);setActiveTool(current=>current===tool?null:tool);
+ }
+ function cancelImport(){
+  setActiveTool(null);setImportVersion(version=>version+1);
+  requestAnimationFrame(()=>importButtonRef.current?.focus());
  }
  function clearSelection(restoreFocus=false){setSelectedIds(new Set());setSelecting(false);closeListMenu(restoreFocus);}
  async function save(e:React.FormEvent){e.preventDefault();if(!canEdit||busy)return;const db=getSupabase();if(!db)return;const price=Number(form.price),stock=form.stock_quantity.trim()===''?null:Number(form.stock_quantity);if(!form.name.trim()||!form.price.trim()||!Number.isFinite(price)||price<0||(stock!==null&&(!Number.isInteger(stock)||stock<0||stock>2147483647))){setError('Enter a valid name, price and stock quantity');return}setBusy(true);setError('');let imagePath:string|null=editing?(items.find(p=>p.id===editing)?.image_path??null):null;let uploadedPath:string|null=null;if(removePhoto)imagePath=null;if(photo){if(!['image/jpeg','image/png','image/webp'].includes(photo.type)||photo.size>5242880){setError('Select a JPG, PNG or WebP image under 5 MB');setBusy(false);return}const extension=photo.type==='image/png'?'png':photo.type==='image/webp'?'webp':'jpg';uploadedPath=businessId+'/'+crypto.randomUUID()+'.'+extension;const upload=await db.storage.from('business-product-images').upload(uploadedPath,photo,{contentType:photo.type,upsert:false});if(upload.error){setError(upload.error.message);setBusy(false);return}imagePath=uploadedPath;}const payload={image_path:imagePath,name:form.name.trim(),description:form.description.trim()||null,sku:form.sku.trim()||null,category:form.category.trim()||null,price,currency:form.currency.trim().toUpperCase(),stock_quantity:stock,is_active:form.is_active};const result=editing?await db.from('business_products').update(payload).eq('id',editing).eq('business_id',businessId):await db.from('business_products').insert({...payload,business_id:businessId});if(result.error){setError(result.error.message);if(uploadedPath)await db.storage.from('business-product-images').remove([uploadedPath]);}else{const previous=editing?items.find(p=>p.id===editing)?.image_path:null;if(previous&&previous!==imagePath)await db.storage.from('business-product-images').remove([previous]);setPhoto(null);setPreview('');setRemovePhoto(false);setShowForm(false);setEditing(null);setForm({...empty});await refresh();setNotice('Product saved.')}setBusy(false)}
@@ -221,12 +227,12 @@ function ProductManagementWorkspace({businessId,role,stockAttentionKey}:{busines
   </div>
   {canEdit&&<div aria-label="Product actions" className={`mt-4 grid gap-2 ${role==='owner'?'grid-cols-3':'grid-cols-2'}`}>
    <button type="button" disabled={busy} aria-expanded={showForm} onClick={openAdd} className="flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl bg-brand px-2 py-2.5 text-center text-xs font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm"><Plus size={18} aria-hidden="true"/>Add product</button>
-   {role==='owner'&&<button type="button" disabled={busy} aria-expanded={activeTool==='import'} onClick={()=>toggleTool('import')} className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${activeTool==='import'?'border-brand bg-brand/10 text-brand':'border-line text-ink hover:bg-canvas'}`}><Download size={18} aria-hidden="true"/>Import products</button>}
+   {role==='owner'&&<button ref={importButtonRef} type="button" disabled={busy} aria-expanded={activeTool==='import'} onClick={()=>toggleTool('import')} className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${activeTool==='import'?'border-brand bg-brand/10 text-brand':'border-line text-ink hover:bg-canvas'}`}><Download size={18} aria-hidden="true"/>Import products</button>}
    <button type="button" disabled={busy} aria-expanded={activeTool==='sync'} onClick={()=>toggleTool('sync')} className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${activeTool==='sync'?'border-brand bg-brand/10 text-brand':'border-line text-ink hover:bg-canvas'}`}><RefreshCw size={18} aria-hidden="true"/>Auto sync</button>
   </div>}
   {!canEdit&&<p className="mt-2 text-xs text-subtle">Only owners and admins can edit products.</p>}
  </section>
- {role==='owner'&&<div hidden={activeTool!=='import'}><ProductUrlImport key={businessId} businessId={businessId} onSaved={refresh}/></div>}
+ {role==='owner'&&<div hidden={activeTool!=='import'}><ProductUrlImport key={businessId+':'+importVersion} businessId={businessId} onSaved={refresh} onCancel={cancelImport}/></div>}
  {canEdit&&<div hidden={activeTool!=='sync'}><WebsiteAutoSync key={'sync-'+businessId} businessId={businessId} role={role} onSynced={refresh}/></div>}
  {notice&&<p role="status" className="rounded-xl border border-line bg-panel p-3 text-sm">{notice}</p>}
  {error&&<p role="alert" className="rounded-xl border border-rose-500 p-3 text-sm text-rose-500">{error}</p>}

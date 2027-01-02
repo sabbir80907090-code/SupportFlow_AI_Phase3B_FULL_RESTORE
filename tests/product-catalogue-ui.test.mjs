@@ -99,3 +99,14 @@ test('the Products workspace keeps catalogue controls outside the vertically scr
  assert.match(css,/\.product-catalogue \.product-list\s*\{[^}]*overflow:auto/);
  assert.match(css,/\.product-catalogue \.responsive-products thead th\s*\{[^}]*position:sticky/);
 });
+
+test('website import can discard an unsaved preview and return to the catalogue',()=>{
+ const importer=readFileSync(new URL('../components/product-url-import.tsx',import.meta.url),'utf8');
+ assert.match(importer,/function cancelImport\(\)\{if\(!locked.current\)onCancel\(\);\}/);
+ assert.equal((importer.match(/onClick=\{cancelImport\}/g)??[]).length,2);
+ assert.match(importer,/disabled=\{busy\}[^>]*onClick=\{cancelImport\}/);
+ assert.match(code,/function cancelImport\(\)/);
+ assert.match(code,/setActiveTool\(null\);setImportVersion\(version=>version\+1\)/);
+ assert.match(code,/<ProductUrlImport key=\{businessId\+':'\+importVersion\} businessId=\{businessId\} onSaved=\{refresh\} onCancel=\{cancelImport\}/);
+ assert.match(importer,/Stop after current product/);
+});
