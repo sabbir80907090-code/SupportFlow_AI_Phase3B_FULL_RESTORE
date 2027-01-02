@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
-import {ArrowLeft,CheckCircle2,ChevronRight,LockKeyhole,Mail,ShieldCheck,UserRound,Eye,EyeOff} from 'lucide-react';
+import {ArrowLeft,CheckCircle2,ChevronRight,LockKeyhole,ShieldCheck,UserRound,Eye,EyeOff} from 'lucide-react';
 import {getSupabase} from '@/lib/supabase';
 import {validateAccountPassword} from '@/lib/account-password';
 import {saveOwnAccountName,validateAccountName} from '@/lib/account-profile';
@@ -9,7 +9,7 @@ import {saveOwnAccountName,validateAccountName} from '@/lib/account-profile';
 const field='mt-1.5 w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-base outline-none focus:border-brand';
 const primary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white dark:text-slate-950';
 const backClass='inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm font-semibold hover:border-brand';
-type View='home'|'name'|'password'|'recovery';
+type View='home'|'name'|'name-edit'|'password'|'recovery';
 
 export function AccountSettings({userId,email,name,onBack}:{userId:string;email:string;name:string;onBack:()=>void}){
  const [view,setView]=useState<View>('home'),[draft,setDraft]=useState(''),[current,setCurrent]=useState(''),[next,setNext]=useState(''),[confirmation,setConfirmation]=useState('');
@@ -17,15 +17,15 @@ export function AccountSettings({userId,email,name,onBack}:{userId:string;email:
  const lock=useRef(false),heading=useRef<HTMLHeadingElement>(null);
  useEffect(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0);},[view]);
  function clear(){setCurrent('');setNext('');setConfirmation('');setVisible(false);}
- function open(target:View){if(lock.current)return;clear();setError('');setNotice('');setDone(false);if(target==='name')setDraft(name);setView(target);}
- function back(){if(lock.current)return;if(view==='home')onBack();else open(view==='recovery'?'password':'home');}
+ function open(target:View){if(lock.current)return;clear();setError('');setNotice('');setDone(false);if(target==='name-edit')setDraft(name);else setDraft('');setView(target);}
+ function back(){if(lock.current)return;if(view==='home')onBack();else open(view==='recovery'?'password':view==='name-edit'?'name':'home');}
  async function saveName(e:React.FormEvent){
   e.preventDefault();if(lock.current)return;
   const value=validateAccountName(draft);
   if(!value){setError('Enter a name of 1–120 characters.');return;}
   lock.current=true;setBusy(true);setError('');
   try{const db=getSupabase();if(!db||!await saveOwnAccountName(db.auth,userId,value))throw Error();
-   setDraft('');setView('home');setNotice('Your name has been updated.');
+   setDraft('');setView('name');setNotice('Your name has been updated.');
   }catch{setError('Could not save your name. Please try again.');}
   finally{lock.current=false;setBusy(false);}
  }
@@ -63,20 +63,23 @@ export function AccountSettings({userId,email,name,onBack}:{userId:string;email:
   catch{setError('Please use Logout and then sign in with your new password.');}
   finally{lock.current=false;setBusy(false);}
  }
- const title=view==='home'?'Account':view==='name'?'Change name':view==='password'?'Change password':'Reset your password';
+ const title=view==='home'?'Account':view==='name'?'Name':view==='name-edit'?'Change name':view==='password'?'Change password':'Reset your password';
  return <div className="space-y-4">
-  <button type="button" disabled={busy} onClick={back} className={backClass}><ArrowLeft size={17}/> {view==='home'?'Back to Settings':view==='recovery'?'Back to Change password':'Back to Account'}</button>
-  <div><h3 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none sm:text-3xl">{title}</h3><p className="mt-1 text-sm text-subtle">{view==='home'?'Manage your own personal account.':view==='name'?'Choose the name shown on your BartaCare account.':view==='password'?'Use at least 8 characters for your new password.':'Request a secure reset link for your sign-in email.'}</p></div>
+  <button type="button" disabled={busy} onClick={back} className={backClass}><ArrowLeft size={17}/> {view==='home'?'Back to Settings':view==='recovery'?'Back to Change password':view==='name-edit'?'Back to Name':'Back to Account'}</button>
+  <div><h3 ref={heading} tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none sm:text-3xl">{title}</h3><p className="mt-1 text-sm text-subtle">{view==='home'?'Manage your own personal account.':view==='name'?'Your current personal account name.':view==='name-edit'?'Choose the name shown on your BartaCare account.':view==='password'?'Use at least 8 characters for your new password.':'Request a secure reset link for your sign-in email.'}</p></div>
   {view==='home'&&<>
    <section aria-label="Personal account" className="flex min-w-0 items-center gap-3 rounded-2xl border border-line bg-panel p-4">
     <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-brand/10 text-brand"><UserRound size={24}/></span><div className="min-w-0"><p className="break-words font-bold">{name||'Your account'}</p><p className="break-all text-sm text-subtle">{email||'Email unavailable'}</p></div>
    </section>
    <button type="button" className="settings-nav-card" onClick={()=>open('name')}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><UserRound size={20}/></span><span className="min-w-0 flex-1"><span className="block font-bold">Name</span><span className="block break-words text-xs text-subtle">{name||'Add your name'}</span></span><ChevronRight size={19} className="shrink-0 text-subtle"/></button>
-   <section className="settings-nav-card"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><Mail size={20}/></span><span className="min-w-0 flex-1"><span className="block font-bold">Sign-in email</span><span className="block break-all text-xs text-subtle">{email||'Email unavailable'}</span></span></section>
    <button type="button" disabled={!email} className="settings-nav-card" onClick={()=>open('password')}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><LockKeyhole size={20}/></span><span className="min-w-0 flex-1"><span className="block font-bold">Change password</span><span className="block text-xs text-subtle">Keep your account secure</span></span><ChevronRight size={19} className="shrink-0 text-subtle"/></button>
    <p className="flex items-start gap-2 text-xs leading-5 text-subtle"><ShieldCheck size={16} className="shrink-0 text-brand"/>Account settings apply to your own login across all workspaces, not to other team members.</p>
   </>}
-  {view==='name'&&<form className="space-y-4 rounded-2xl border border-line bg-panel p-4 sm:p-5" onSubmit={saveName}>
+  {view==='name'&&<section aria-label="Current name" className="space-y-4 rounded-2xl border border-line bg-panel p-4 sm:p-5">
+   <div className="flex min-w-0 items-center gap-3 rounded-xl bg-canvas p-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand/10 text-brand"><UserRound size={20}/></span><div className="min-w-0"><p className="text-xs text-subtle">Current name</p><p className="break-words font-semibold">{name||'Not set'}</p></div></div>
+   <button type="button" onClick={()=>open('name-edit')} className={primary+' w-full'}>Change name</button>
+  </section>}
+  {view==='name-edit'&&<form className="space-y-4 rounded-2xl border border-line bg-panel p-4 sm:p-5" onSubmit={saveName}>
    <label className="block text-sm font-semibold">Full name<input autoComplete="name" required maxLength={120} className={field} value={draft} onChange={e=>setDraft(e.target.value)} disabled={busy}/></label>
    <button type="submit" disabled={busy} className={primary+' w-full'}>{busy?'Saving…':'Save name'}</button>
   </form>}
