@@ -29,7 +29,7 @@ export function GeminiKeyManager({businessId,canEdit}:{businessId:string;canEdit
   const requestedKey=secret.trim(),requestedProvider=effectiveProvider;
   if(!requestedKey||suggestLoading)return;
   const run=++suggestionRequest.current;
-  setSuggestLoading(true);setSuggestError('');setSuggestedModels([]);setNewModel('');setSuggestProvider(null);
+  setSuggestLoading(true);setSuggestError('');setError('');setSuggestedModels([]);setNewModel('');setSuggestProvider(null);
   try{const db=getSupabase();if(!db)throw Error('Sign in required');const {data}=await db.auth.getSession();if(!data.session)throw Error('Sign in required');
    const response=await fetch('/api/ai/keys/suggest-models',{method:'POST',headers:{'content-type':'application/json','x-business-id':businessId,authorization:'Bearer '+data.session.access_token},body:JSON.stringify({apiKey:requestedKey,provider:requestedProvider,...(requestedProvider==='custom'?{providerName,baseUrl:baseUrl.trim()}:{})}),cache:'no-store'});
    const result=await response.json();if(!response.ok)throw Error(result.error??'Could not load models');
@@ -44,7 +44,7 @@ export function GeminiKeyManager({businessId,canEdit}:{businessId:string;canEdit
  const effectiveProvider=customMode?'custom':detectedProvider??'gemini';
  const providerReady=customMode||Boolean(detectedProvider);
  const customReady=!customMode||!!providerName.trim()&&baseUrl.trim().startsWith('https://');
- function resetDiscovery(){suggestionRequest.current++;setSuggestLoading(false);setSuggestedModels([]);setNewModel('');setSuggestProvider(null);setSuggestError('');}
+ function resetDiscovery(){suggestionRequest.current++;setSuggestLoading(false);setSuggestedModels([]);setNewModel('');setSuggestProvider(null);setSuggestError('');setError('');}
  function switchMode(custom:boolean){if(custom===customMode)return;resetDiscovery();setCustomMode(custom);setError('');if(!custom){setSecret('');setProviderName('');setBaseUrl('');}}
  const field='w-full rounded-xl border border-line bg-canvas p-3';
  function closeAdd(){if(busy)return;suggestionRequest.current++;setSuggestLoading(false);setAdding(false);setSecret('');setNewModel('');setSuggestedModels([]);setSuggestError('');setSuggestProvider(null);setError('');setCustomMode(false);setProviderName('');setBaseUrl('')}
@@ -70,7 +70,7 @@ export function GeminiKeyManager({businessId,canEdit}:{businessId:string;canEdit
   </div>
  </details>)}
  {!loading&&!loadError&&!keys.length&&<p className="rounded-xl border border-dashed border-line p-4 text-sm text-subtle">No AI provider connected yet. Add an API key to get started.</p>}
- {canEdit&&<FormDialog open={adding} title="Connect an AI provider" description="Add an API key to this business workspace" onClose={closeAdd} busy={busy}>
+ {canEdit&&<FormDialog open={adding} title="Connect an AI provider" description="Add an API key to this business workspace" onClose={closeAdd} busy={busy} error={error||suggestError}>
   <form className="grid gap-4" onSubmit={e=>{e.preventDefault();void act('POST',{label,provider:effectiveProvider,model:newModel,apiKey:secret,...(customMode?{providerName,baseUrl:baseUrl.trim()}:{}),priority:keys.length?Math.min(9999,Math.max(...keys.map(k=>k.priority))+1):1})}}>
    <div className="grid grid-cols-2 gap-2" role="group" aria-label="AI provider setup mode">
     <button type="button" aria-pressed={!customMode} disabled={busy} onClick={()=>switchMode(false)} className={`min-h-11 rounded-xl border px-3 py-2 text-sm font-semibold ${!customMode?'border-brand bg-brand/10 text-brand':'border-line text-subtle'}`}>Auto detect</button>
@@ -92,18 +92,16 @@ export function GeminiKeyManager({businessId,canEdit}:{businessId:string;canEdit
    </div>}
    <div className="rounded-xl border border-line p-3 sm:p-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-semibold text-ink">Model suggestions</p><p className="mt-1 text-xs text-subtle">Find models available for this API key before saving it.</p></div><button type="button" disabled={busy||suggestLoading||knownCustom||!providerReady||!customReady||secret.trim().length<(customMode?8:20)} onClick={()=>void suggestModels()} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-ink disabled:opacity-50">{suggestLoading?'Checking models…':suggestedModels.length?'Refresh suggestions':'Find models'}</button></div>
-    {suggestedModels.length>0&&suggestProvider===effectiveProvider&&<div className="mt-3"><AiModelPicker provider={customMode?providerName:names[effectiveProvider]} label="new API key" models={suggestedModels} allowCustom={false} value={newModel} onChange={setNewModel}/><p className="mt-2 text-xs text-subtle">{suggestedModels.length} {customMode?'discovered':'suggested'} models from this API key. Select the model you want to use.</p></div>}
+    {suggestedModels.length>0&&suggestProvider===effectiveProvider&&<div className="mt-3"><AiModelPicker provider={customMode?providerName:names[effectiveProvider]} label="new API key" models={suggestedModels} allowCustom={false} value={newModel} onChange={value=>{setNewModel(value);setError('');setSuggestError('');}}/><p className="mt-2 text-xs text-subtle">{suggestedModels.length} {customMode?'discovered':'suggested'} models from this API key. Select the model you want to use.</p></div>}
     {!suggestedModels.length&&<p className="mt-3 text-xs leading-5 text-subtle">Find models from this key first, then choose one to save.</p>}
-    {suggestError&&<p role="alert" className="mt-2 text-xs text-rose-500">{suggestError}</p>}
    </div>
    <p className="text-xs text-subtle">Your key is encrypted and belongs only to this business.</p>
-   {error&&<p role="alert" className="text-sm text-rose-500">{error}</p>}
    <div className="sticky bottom-0 -mx-4 -mb-5 flex gap-2 border-t border-line bg-panel px-4 py-3 sm:-mx-6 sm:px-6">
     <button type="button" onClick={closeAdd} disabled={busy} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-ink disabled:opacity-50">Cancel</button>
     <button className="min-h-11 min-w-0 flex-1 rounded-xl bg-brand p-3 font-semibold text-white disabled:opacity-50" disabled={busy||knownCustom||!providerReady||!customReady||!secret.trim()||!suggestedModels.includes(newModel)||suggestProvider!==effectiveProvider||suggestLoading}>{busy?'Verifying…':'Verify & save key'}</button>
    </div>
   </form>
  </FormDialog>}
- {error&&<p role="alert" className="text-sm text-rose-500">{error}</p>}{notice&&<p role="status" className="text-sm text-subtle">{notice}</p>}
+ {!adding&&error&&<p role="alert" className="text-sm text-rose-500">{error}</p>}{notice&&<p role="status" className="text-sm text-subtle">{notice}</p>}
  </div></section>;
 }

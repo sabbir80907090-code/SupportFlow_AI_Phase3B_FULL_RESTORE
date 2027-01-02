@@ -89,11 +89,41 @@ export async function discoverCustomModels(baseUrl:string,apiKey:string,limit=10
  if(!models.length)throw Error('No compatible text-generation models were returned by this API key');
  return {models,recommended:models[0],discoveredAt:new Date().toISOString()};
 }
+/** Fixed public messages only; never expose a third-party response body or key. */
+export class CustomAiVerificationError extends Error {}
+function verificationStatus(status:number){
+ if(status===401)return 'The API key was rejected by the provider. Check whether it is valid and active.';
+ if(status===402)return 'The provider reports insufficient credits or a spending limit. Select a free model or check your provider balance.';
+ if(status===403)return 'The provider denied access to this model. Check API key permissions.';
+ if(status===404||status===410)return 'The selected model or endpoint is not available. Find models again.';
+ if(status===429||status===432)return 'The provider rate limit or free quota has been reached. Try again after it resets.';
+ if(status===400||status===422)return 'The text-generation request was rejected by the provider. Try a compatible chat model.';
+ if(status>=500)return 'The AI provider is temporarily unavailable. Try again later.';
+ return 'The provider did not accept the text-generation test. Check the selected model and API key.';
+}
+export async function verifyCustomTextResponse(response:Response){
+ if(!response.ok)throw new CustomAiVerificationError(verificationStatus(response.status));
+ let payload;
+ try{payload=await response.json();}catch{throw new CustomAiVerificationError('The provider returned an invalid text-generation response.');}
+ // Some gateways stream keepalive whitespace and return HTTP 200 even on
+ // upstream failure. Accept only fixed known codes (never error.message).
+ if(payload&&typeof payload.error==='object'&&payload.error!==null){
+  const code=payload.error.code;
+  const mapped:Record<string,number>={insufficient_credits:402,budget_cap_reached:402,credit_limit_exceeded:402,rate_limited:429,free_quota_exhausted:432,invalid_api_key:401,unknown_model:404,model_not_available:404,invalid_request:400};
+  const status=typeof code==='number'&&Number.isInteger(code)?code:typeof code==='string'&&/^\d{3}$/.test(code)?Number(code):typeof code==='string'&&Object.hasOwn(mapped,code)?mapped[code]:0;
+  throw new CustomAiVerificationError(verificationStatus(status));
+ }
+ const choice=payload?.choices?.[0];
+ if(typeof choice?.message?.content!=='string'||!choice.message.content.trim()){
+  if(choice?.finish_reason==='length')throw new CustomAiVerificationError('The model reached the test output limit without returning text. Try a non-reasoning chat model.');
+  throw new CustomAiVerificationError('The selected model did not return a text answer. Try a compatible chat model.');
+ }
+}
 /** Verify generation of the exact returned model using only a synthetic prompt. */
 export async function verifyCustomTextModel(baseUrl:string,apiKey:string,model:string){
- if(!validCustomModel(model))throw Error('Invalid model ID');
- const response=await customOpenAiRequest(baseUrl,apiKey,'chat/completions',{model,messages:[{role:'user',content:'Reply with OK.'}],max_tokens:12},20000);
- if(!response.ok)throw Error('Custom model verification failed');
- const payload=await response.json();
- if(typeof payload?.choices?.[0]?.message?.content!=='string'||!payload.choices[0].message.content.trim())throw Error('Custom model did not return text');
+ if(!validCustomModel(model))throw new CustomAiVerificationError('Invalid model ID');
+ let response:Response;
+ try{response=await customOpenAiRequest(baseUrl,apiKey,'chat/completions',{model,messages:[{role:'user',content:'Reply with OK.'}],max_tokens:12},20000);}
+ catch{throw new CustomAiVerificationError('Could not reach the AI provider for text verification. Check the endpoint or try again later.');}
+ await verifyCustomTextResponse(response);
 }
