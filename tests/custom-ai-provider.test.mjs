@@ -57,7 +57,7 @@ test('custom namespaced model identifiers remain exact and token selection stays
  assert.equal(detect.isKnownCustomKey('sk-bl-example'),true);
 });
 test('create custom key verifies discovered exact text model and saves metadata and encrypted key only under authenticated workspace',async()=>{
- const calls=[],writes=[];let allowed=true,verifyOk=true;
+ const calls=[],writes=[];let allowed=true,verifyOk=true,verifyError=null;
  const database={from(table){
   assert.equal(table,'support_ai_api_keys');
   return {select(){return this},eq(k,v){assert.equal(k,'business_id');assert.equal(v,'workspace');return Promise.resolve({count:1,error:null})},insert(input){writes.push(input);return Promise.resolve({error:null})}};
@@ -69,7 +69,7 @@ test('create custom key verifies discovered exact text model and saves metadata 
   '@/lib/support-channel-credentials':{encryptChannelCredential:(value,id)=>{calls.push(['encrypt',value,id]);return 'encrypted-only'}},
   '@/lib/ai-provider-detection':load('../lib/ai-provider-detection.ts'),
   '@/lib/support-ai-model-discovery':{discoverAiModels:async(provider,key,limit,url)=>{calls.push(['discover',provider,key,url]);return {models:['vendor/model'],recommended:'vendor/model'}}},
-  '@/lib/custom-ai-provider':{...custom,verifyCustomTextModel:async(url,key,model)=>{calls.push(['verify',url,key,model]);if(!verifyOk)throw Error('fixture verification failed');}}
+  '@/lib/custom-ai-provider':{...custom,verifyCustomTextModel:async(url,key,model)=>{calls.push(['verify',url,key,model]);if(verifyError)throw verifyError;if(!verifyOk)throw Error('fixture verification failed');}}
  });
  const body={label:'Custom',provider:'custom',providerName:'Example provider',baseUrl:'https://api.example.com/v1/\u00a0',apiKey:'sk-custom-secret',model:'vendor/model',businessId:'foreign'};
  const post=input=>route.POST(new Request('https://app.example.com/api/ai/keys',{method:'POST',body:JSON.stringify(input)}));
@@ -78,6 +78,7 @@ test('create custom key verifies discovered exact text model and saves metadata 
  assert.equal((await post({...body,baseUrl:'https://localhost/v1'})).status,400);assert.equal(calls.length,0);
  assert.equal((await post({...body,model:'vendor/not-returned'})).status,400);assert.deepEqual(calls.map(c=>c[0]),['discover']);calls.length=0;
  verifyOk=false;assert.equal((await post(body)).status,400);assert.equal(writes.length,0);assert.deepEqual(calls.map(c=>c[0]),['discover','verify']);calls.length=0;verifyOk=true;
+ verifyError=new custom.CustomAiVerificationError('The provider reports insufficient credits.');const refused=await post(body);assert.equal(refused.status,400);assert.equal((await refused.json()).error,'The provider reports insufficient credits.');assert.equal(writes.length,0);calls.length=0;verifyError=null;
  const response=await post(body);assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true});
  assert.deepEqual(calls.slice(0,2),[['discover','custom','sk-custom-secret','https://api.example.com/v1'],['verify','https://api.example.com/v1','sk-custom-secret','vendor/model']]);
  assert.equal(writes[0].business_id,'workspace');assert.equal(writes[0].provider_name,'Example provider');assert.equal(writes[0].base_url,'https://api.example.com/v1');assert.equal(writes[0].key_ciphertext,'encrypted-only');assert.equal(JSON.stringify(writes).includes('sk-custom-secret'),false);
@@ -138,4 +139,15 @@ test('Find models normalizes a pasted Custom URL before sending the test credent
  assert.deepEqual(calls,[{provider:'custom',key:'fixture-key',url:'https://api.bazaarlink.ai/v1'}]);
  assert.equal((await post({...body,baseUrl:'https://api.bazaarlink.ai/v1?token=fixture '})).status,400);
  assert.equal(calls.length,1);
+});
+
+test('verification reports safe actionable upstream status and never displays provider-supplied error text',async()=>{
+ const sensitive='provider untrusted raw error sk-secret-fixture';
+ for(const [status,pattern] of [[401,/API key.*rejected/i],[402,/credit|budget/i],[403,/permission|access/i],[404,/model.*available/i],[429,/rate limit|quota/i],[432,/quota/i],[503,/unavailable/i],[400,/request.*rejected/i]]){
+  await assert.rejects(custom.verifyCustomTextResponse(new Response(sensitive,{status})),error=>pattern.test(error.message)&&!error.message.includes(sensitive));
+ }
+ await assert.rejects(custom.verifyCustomTextResponse(Response.json({error:{code:'insufficient_credits',message:sensitive}})),/credit|budget/i);
+ await assert.rejects(custom.verifyCustomTextResponse(Response.json({error:{code:'unknown',message:sensitive}})),error=>!error.message.includes(sensitive));
+ await assert.rejects(custom.verifyCustomTextResponse(Response.json({choices:[{finish_reason:'length',message:{content:null,reasoning:'private thought'}}]})),/output limit/i);
+ await custom.verifyCustomTextResponse(Response.json({choices:[{message:{content:'OK'}}]}));
 });

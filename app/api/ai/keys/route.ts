@@ -4,7 +4,7 @@ import {authorizedBusiness,failure} from '@/lib/support-telegram-connect';
 import {encryptChannelCredential,decryptChannelCredential} from '@/lib/support-channel-credentials';
 import {detectAiProvider,isKnownCustomKey} from '@/lib/ai-provider-detection';
 import {discoverAiModels,type AiProvider} from '@/lib/support-ai-model-discovery';
-import {normalizeCustomBaseUrl,normalizeCustomProviderName,validCustomKey,validCustomModel,verifyCustomTextModel} from '@/lib/custom-ai-provider';
+import {normalizeCustomBaseUrl,normalizeCustomProviderName,validCustomKey,validCustomModel,verifyCustomTextModel,CustomAiVerificationError} from '@/lib/custom-ai-provider';
 export const runtime='nodejs';
 const noStore={'Cache-Control':'no-store'};
 async function owner(req:NextRequest){try{return await authorizedBusiness(req)}catch{return null}}
@@ -45,7 +45,7 @@ export async function POST(req:NextRequest){
  let discovered;
  try{discovered=await discoverAiModels(provider as AiProvider,apiKey,1000,baseUrl??undefined)}catch{return failure('Could not verify API key or available text models',400)}
  if(!discovered.models.includes(model))return failure('Selected model is not available for this API key. Discover models again.',400);
- if(custom){try{await verifyCustomTextModel(baseUrl!,apiKey,model);}catch{return failure('Custom API model did not pass text generation verification. Check the model or endpoint.',400);}}
+ if(custom){try{await verifyCustomTextModel(baseUrl!,apiKey,model);}catch(e){return failure(e instanceof CustomAiVerificationError?e.message:'Custom API model did not pass text generation verification. Check the model or endpoint.',400);}}
  const selectedModel=model;
  let cipher:string;try{cipher=encryptChannelCredential(apiKey,id)}catch{return failure('Encryption unavailable',503)}
  const {error}=await ctx.database.from('support_ai_api_keys').insert({id,business_id:ctx.businessId,label,provider,provider_name:providerName,base_url:baseUrl,model:selectedModel,key_ciphertext:cipher,key_hint:apiKey.slice(-4),priority:Math.max(1,Math.min(9999,Number.isInteger(input.priority)?input.priority!:100))});
@@ -67,7 +67,7 @@ export async function PATCH(req:NextRequest){
   if(!key||!['gemini','openai','anthropic','custom'].includes(key.provider))return failure('API key not found',404);
   if(key.provider==='custom'?!validCustomModel(model):!/^[a-zA-Z0-9._:-]{2,100}$/.test(model))return failure('Invalid model ID');
   try{const secret=decryptChannelCredential(key.key_ciphertext,key.id);const available=await discoverAiModels(key.provider as AiProvider,secret,1000,key.base_url??undefined);if(!available.models.includes(model))return failure('Selected model is not available for this API key. Discover models again.',400);if(key.provider==='custom')await verifyCustomTextModel(key.base_url,secret,model);}
-  catch{return failure('Unable to verify model access for this API key.',503);}
+  catch(e){return failure(e instanceof CustomAiVerificationError?e.message:'Unable to verify model access for this API key.',503);}
   changes.model=model;
  }
  if(!Object.keys(changes).length)return failure('No valid changes');

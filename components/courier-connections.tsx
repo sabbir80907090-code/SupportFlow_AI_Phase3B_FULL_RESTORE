@@ -38,10 +38,9 @@ export function CourierConnections({businessId,canManage,onOpen}:{businessId:str
      <div className="flex shrink-0 flex-wrap items-center gap-2"><button type="button" disabled={busy} onClick={()=>edit(provider)} aria-label={`${saved?'Edit':'Set up'} ${courier.name}`} className="min-h-11 rounded-xl border border-brand/40 bg-brand/10 px-3 text-sm font-semibold text-brand hover:bg-brand/20 disabled:opacity-50">{saved?'Edit setup':'Set up'}</button>{saved&&<button type="button" disabled={busy} onClick={()=>remove(provider)} aria-label={`Remove ${courier.name} setup`} className="min-h-11 rounded-xl border border-line px-3 text-xs text-subtle hover:text-rose-500 disabled:opacity-50">Remove</button>}</div>
     </article>;
    })}</div>}
-   <FormDialog open={!!editing} title={editing?`${couriers[editing].name} setup`:'Courier setup'} description="Save credentials and pickup details for this workspace." onClose={()=>{if(!busy)close()}} busy={busy}>
+   <FormDialog open={!!editing} title={editing?`${couriers[editing].name} setup`:'Courier setup'} description="Save credentials and pickup details for this workspace." error={error} onClose={()=>{if(!busy)close()}} busy={busy}>
     {editing&&<form onSubmit={save} className="space-y-4">
      <p className="text-sm text-subtle">Enter credentials from your own <a className="text-brand underline" href={couriers[editing].portal} target="_blank" rel="noreferrer">merchant panel</a>. Saved secrets are never displayed. Replacing setup requires every field.</p>
-     {error&&<p role="alert" className="rounded-xl border border-rose-500/30 p-3 text-sm text-rose-500">{error}</p>}
      <fieldset disabled={busy} className="space-y-4">
       <legend className="mb-2 text-sm font-bold">Account credentials</legend>
       {couriers[editing].fields.map(([key,label])=><label key={key} className="block text-sm">{label}<input className={input} type="password" autoComplete="new-password" required maxLength={4096} value={credentials[key]??''} onChange={e=>setCredentials({...credentials,[key]:e.target.value})}/></label>)}

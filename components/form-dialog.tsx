@@ -2,9 +2,10 @@
 import {useEffect,useId,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import {X} from 'lucide-react';
+import {ForegroundFormError} from '@/components/foreground-form-error';
 
-type Props={open:boolean;title:string;description?:string;onClose:()=>void;children:React.ReactNode;busy?:boolean;};
-export function FormDialog({open,title,description,onClose,children,busy=false}:Props){
+type Props={open:boolean;title:string;description?:string;onClose:()=>void;children:React.ReactNode;busy?:boolean;error?:string;};
+export function FormDialog({open,title,description,onClose,children,busy=false,error}:Props){
  const id=useId(),descriptionId=useId();
  const panel=useRef<HTMLDivElement>(null),previous=useRef<HTMLElement|null>(null);
  const closeRef=useRef<HTMLButtonElement>(null);
@@ -41,6 +42,7 @@ export function FormDialog({open,title,description,onClose,children,busy=false}:
     <button ref={closeRef} type="button" disabled={busy} onClick={onClose} aria-label="Close form" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line text-subtle disabled:opacity-50"><X size={20}/></button>
    </div>
    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">{children}</div>
+   <ForegroundFormError error={error}/>
   </div>
  </div>,document.body);
 }
