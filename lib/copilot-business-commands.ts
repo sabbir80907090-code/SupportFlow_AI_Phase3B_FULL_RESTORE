@@ -1,6 +1,6 @@
 // Deliberately bounded grammar. Unrecognized qualifiers must not trigger a mutation.
-export type BusinessTask='overview'|'counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'product-count'|'product-detail'|'customer-count'|'order-count'|'order-status'|'knowledge-count'|'knowledge-detail'|'conversation-count'|'message-count'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
-export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;from?:string;to?:string;dateTimezone?:'Asia/Dhaka';language?:'bn'|'en';status?:'all'|'pending'|'confirmed'|'cancelled'|'rejected';filter?:'all'|'active'|'in-stock'|'out-of-stock'};
+export type BusinessTask='overview'|'counts'|'report'|'history'|'knowledge-list'|'knowledge-files'|'product-list'|'product-count'|'product-detail'|'customer-count'|'order-count'|'order-status'|'knowledge-count'|'knowledge-detail'|'conversation-count'|'message-count'|'order-create'|'order-confirm'|'order-cancel'|'price'|'stock'|'product-add'|'product-edit'|'knowledge-add'|'knowledge-edit'|'knowledge-delete'|'ai-enabled'|'ai-prompt';
+export type BusinessInput={task:BusinessTask;identifier?:string;value?:string;details?:string;amount?:string;currency?:string;category?:string;sku?:string;stock?:string;active?:string;from?:string;to?:string;dateTimezone?:'Asia/Dhaka';language?:'bn'|'en';status?:'all'|'pending'|'confirmed'|'cancelled'|'rejected';filter?:'all'|'active'|'in-stock'|'out-of-stock'};
 export const READ_TASKS=new Set<BusinessTask>(['overview','counts','report','history','knowledge-list','knowledge-files','product-list','product-count','product-detail','customer-count','order-count','order-status','knowledge-count','knowledge-detail','conversation-count','message-count']);
 export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  const s=raw.normalize('NFKC').replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d))).trim().replace(/[?।!]+$/,'').trim();
@@ -50,7 +50,11 @@ export function recognizeBusinessCommand(raw:string):BusinessInput|null{
  m=s.match(/^(?:analyze chat|analyse chat|chat history|চ্যাট বিশ্লেষণ|চ্যাট হিস্ট্রি) (#?\+?[0-9a-f-]{6,36})$/i);
  if(m)return {task:'history',identifier:m[1]};
  // Structured chat syntax allows full text without sending private business data to a model.
+ // Fully specified common create command, handled without an AI provider.
+ const add=raw.trim().match(/^(.{1,160}?),\s*(?:দাম|price)\s*[:=]?\s*([০-৯0-9]+(?:\.[০-৯0-9]{1,2})?)\s*(?:টাকা|BDT)?\s*,\s*(?:স্টক|stock)\s*[:=]?\s*([০-৯0-9]+)\s*,\s*(?:যোগ করো|যোগ করুন|অ্যাড করো|এড করো|add product)[।!.]?$/i);
+ if(add)return {task:'product-add',value:add[1].trim(),amount:add[2],stock:add[3],currency:'BDT',language};
  const parts=raw.trim().split('|').map(v=>v.trim());
+ if(parts.length===4&&/^(add product|পণ্য যোগ)$/i.test(parts[0]))return {task:'product-add',value:parts[1],amount:parts[2],stock:parts[3],currency:'BDT',language};
  if(parts.length===5&&/^(create order|অর্ডার তৈরি)$/i.test(parts[0]))return {task:'order-create',identifier:parts[1],details:parts[2],amount:parts[3],currency:parts[4]};
  if(parts.length===4&&/^(add knowledge|knowledge যোগ)$/i.test(parts[0]))return {task:'knowledge-add',value:parts[1],category:parts[2],details:parts[3]};
  if(parts.length===5&&/^(edit knowledge|knowledge সম্পাদনা)$/i.test(parts[0]))return {task:'knowledge-edit',identifier:parts[1],value:parts[2],category:parts[3],details:parts[4]};

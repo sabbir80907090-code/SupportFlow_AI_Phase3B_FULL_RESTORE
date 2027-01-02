@@ -6,7 +6,8 @@ import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrder
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
 import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
-import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation} from '@/lib/copilot-smart-read';
+import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation,isProductAddQuestion} from '@/lib/copilot-smart-read';
+import {signProductDraft,readProductDraft,continueProductDraft} from '@/lib/copilot-product-draft';
 import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
 import {appendTurn,openThread,listThreads,historyFollowUp,cleanHistoryAnchor,renameThread,validHistoryTitle} from '@/lib/copilot-history';
 import {canChooseCopilotModel,signModelSelection,readModelSelection,rankCopilotChoices,type ModelSelection} from '@/lib/copilot-model-selection';
@@ -136,6 +137,11 @@ function withReadContext<T extends {kind:string}>(ctx:Context,result:T,input:Bus
  return {...result,...(token?{readContext:token}:{}),...(historyAnchor?{historyAnchor}:{})};
 }
 const localReply=(reply:string)=>NextResponse.json({reply,targets:[],kind:'clarify'},{headers});
+function productDraftReply(ctx:Context,input:BusinessInput,reply?:string){
+ if(!['owner','admin'].includes(String(ctx.role)))return localReply(input.language==='bn'?'পণ্য যোগ করতে Owner বা Admin হতে হবে।':'Only an owner or admin may add products.');
+ return NextResponse.json({reply:reply??(input.language==='bn'?'পণ্যের বাকি তথ্য দিন। নাম ও দাম প্রয়োজন, স্টক ঐচ্ছিক।':'Provide the remaining product details. Name and price are required; stock is optional.'),targets:[],kind:'business-draft',productDraft:input,productDraftContext:signProductDraft(input,ctx)},{headers});
+}
+
 // Verify a named scope against the authenticated selected workspace. No
 // model/user-supplied tenant ID is used to select records.
 async function runWorkspaceRead(ctx:Context,workspaceHint:string|null,input:BusinessInput){
@@ -167,7 +173,12 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
   if(input?.action==='preview'){
    if(!validText(input.command,1600))return fail('Enter a clear command.');
    const greeting=simpleConversation(input.command);
-   if(greeting)return localReply(greeting);
+   if(greeting){
+    if(isProductAddQuestion(input.command)&&['owner','admin'].includes(String(ctx.role))){
+     return productDraftReply(ctx,{task:'product-add',language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'},greeting);
+    }
+    return localReply(greeting);
+   }
    // Continuations are narrow read-only syntax. Bad/stale tokens cannot
    // select arbitrary tools, IDs, a different workspace, or any write.
    // Reopened threads use server-stored verified anchors. Browser tokens
@@ -208,12 +219,36 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
     const namedRead=recognizeBusinessCommand(named.command);
     if(namedRead&&READ_TASKS.has(namedRead.task))return runWorkspaceRead(ctx,named.name,{...namedRead,language:/[\u0980-\u09ff]/.test(input.command)?'bn':'en'});
    }
+   if(input.productDraftContext&&['owner','admin'].includes(String(ctx.role))){
+    let draft:BusinessInput|null=null;
+    try{draft=continueProductDraft(readProductDraft(input.productDraftContext,ctx),input.command);}catch{/* expired or invalid context: do not use it */}
+    if(draft){
+     if(!draft.value||!draft.amount)return productDraftReply(ctx,draft);
+     try{return NextResponse.json(await previewBusiness(ctx,draft),{headers});}
+     catch(e){return localReply(e instanceof Error?e.message:'Could not prepare the product.');}
+    }
+   }
    let selection:ModelSelection|undefined;
    if(input.modelSelection!==undefined&&input.modelSelection!==null){
     if(!canChooseCopilotModel(ctx.role))return fail('Only the business owner or admin may choose a model.',403);
     try{selection=readModelSelection(input.modelSelection,ctx);}catch(e){return fail(e instanceof Error?e.message:'Invalid model choice',409);}
    }
    let intent;try{intent=await interpretCommand(ctx.database,ctx.businessId,input.command,input.stockContext===true,topics,selection)}catch(e){return fail(e instanceof Error?e.message:'AI unavailable',503)}
+   if(intent.action==='business-write'){
+    // Explicit workspace scope must match the selected, authenticated workspace.
+    const {data:workspace,error}=await ctx.userDb.from('businesses').select('name').eq('id',ctx.businessId).maybeSingle();
+    if(error||typeof workspace?.name!=='string')return fail('Selected workspace could not be verified.',409);
+    if(intent.workspace!==null&&!sameWorkspaceName(intent.workspace,workspace.name))return localReply(intent.input.language==='bn'?'অন্য Workspace-এ পরিবর্তন করতে আগে সেটি নির্বাচন করুন।':'Switch to the requested workspace before preparing a change.');
+    if(intent.input.task==='product-add'&&(!intent.input.value||!intent.input.amount)){
+     if(!['owner','admin'].includes(String(ctx.role)))return localReply(intent.input.language==='bn'?'পণ্য যোগ করতে Owner বা Admin হতে হবে।':'Only an owner or admin may add products.');
+     return productDraftReply(ctx,intent.input);
+    }
+    try{
+     const result=await previewBusiness(ctx,intent.input);
+     if(result.kind!=='business-preview')return fail('Unsafe tool result.',503);
+     return NextResponse.json({...result,reply:'Workspace: '+workspace.name+' · '+result.reply},{headers});
+    }catch(e){return localReply(e instanceof Error?e.message:'Could not prepare the change.');}
+   }
    if(intent.action==='business-read')return runWorkspaceRead(ctx,intent.workspace,{task:intent.tool,identifier:intent.identifier,status:intent.status,filter:intent.filter,from:intent.from,to:intent.to,language:intent.language});
    if(intent.action==='clarify')return NextResponse.json({reply:intent.text,targets:[],kind:'clarify'},{headers});
    if(intent.action==='message'){

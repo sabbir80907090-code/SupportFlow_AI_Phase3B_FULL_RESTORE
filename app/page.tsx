@@ -246,7 +246,7 @@ export default function Home(){
  </div>}
  {tab==='Inbox'&&<UnifiedInbox key={businessId} businessId={businessId} role={membership?.role??'agent'} onDraftChange={setHasInboxDraft}/>}
  
- {tab==='AI Copilot'&&copilotAllowed&&<AdminCopilot key={businessId+user.id} businessId={businessId} businessName={activeBusiness?.name??''} actorId={user.id} onOpenInbox={()=>navigate('Inbox')} onOpenOrders={()=>navigate('Orders')}/>}
+ {tab==='AI Copilot'&&copilotAllowed&&<AdminCopilot key={businessId+user.id} businessId={businessId} businessName={activeBusiness?.name??''} actorId={user.id} canManageProducts={canDecide} onOpenInbox={()=>navigate('Inbox')} onOpenOrders={()=>navigate('Orders')}/>}
  {tab==='Knowledge'&&<KnowledgeBase key={businessId} businessId={businessId} role={membership?.role??'agent'}/>}
  {tab==='Channels'&&isOwner&&<Channels key={businessId} businessId={businessId}/>}
  

@@ -1,7 +1,8 @@
+import type {BusinessInput, BusinessTask} from './copilot-business-commands';
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export type Intent={action:'message';identifier:string;text:string}|{action:'stockout';text:string}|{action:'clarify';text:string}|AiBusinessReadIntent;
+export type Intent={action:'message';identifier:string;text:string}|{action:'stockout';text:string}|{action:'clarify';text:string}|AiBusinessReadIntent|AiBusinessWriteIntent;
 export type StockEvidence={orderId:string;productId:string};
 export type Approval={businessId:string;userId:string;conversationId:string;channel:string;senderId:string;text:string;requestId:string;expiresAt:number;stock?:StockEvidence};
 export function validText(text:unknown,max=2000):text is string{return typeof text==='string'&&text.trim().length>0&&text.length<=max;}
@@ -52,10 +53,13 @@ export const sameWorkspaceName=(a:string,b:string)=>literal(a)===literal(b);
 function copied(value:unknown,command:string,max=160){
  if(!validText(value,max))throw Error('Missing or invalid read parameter');
  const v=value.trim(),source=literal(command),needle=literal(v);
- const offset=source.indexOf(needle);
+ let offset=source.indexOf(needle);
  if(offset<0)throw Error('Read parameter was not supplied by the user');
- // Do not let the model truncate an explicit identifier to a partial numeric match.
- if(/^#?\+?[0-9][0-9 -]*$/.test(needle)&&(/[0-9+#-]/.test(source[offset-1]??'')||/[0-9-]/.test(source[offset+needle.length]??'')))throw Error('Partial read identifier');
+ // A number may occur earlier inside a longer one (e.g. stock 20 in price 1200).
+ if(/^#?\+?[0-9][0-9 .-]*$/.test(needle)){
+  while(offset>=0&&(/[0-9+#.-]/.test(source[offset-1]??'')||/[0-9.-]/.test(source[offset+needle.length]??'')))offset=source.indexOf(needle,offset+1);
+  if(offset<0)throw Error('Partial read identifier');
+ }
  return v;
 }
 // Independently recognize common explicit named-workspace suffixes. A model
@@ -114,10 +118,57 @@ function parseBusinessReadIntent(data:Record<string,unknown>,command:string):AiB
  }
  return intent;
 }
+// Model-generated writes are proposals only. All supplied values must come
+// from the current user command; the server still signs an exact preview.
+export type AiBusinessWriteIntent={action:'business-write';workspace:string|null;input:BusinessInput};
+const writeFields={
+ 'product-add':['value','amount','stock','currency','sku','category','details','active'],
+ 'product-edit':['identifier','value','amount','stock','currency','sku','category','details','active'],
+ 'price':['identifier','value'],'stock':['identifier','value'],
+ 'order-create':['identifier','details','amount','currency'],
+ 'order-confirm':['identifier'],'order-cancel':['identifier'],
+ 'knowledge-add':['value','details','category'],'knowledge-edit':['identifier','value','details','category'],'knowledge-delete':['identifier'],
+ 'ai-enabled':['value'],'ai-prompt':['details']
+} as const;
+function parseBusinessWriteIntent(data:Record<string,unknown>,command:string):AiBusinessWriteIntent{
+ if(typeof data.tool!=='string'||!Object.hasOwn(writeFields,data.tool))throw Error('Unsupported write tool');
+ const tool=data.tool as keyof typeof writeFields;
+ const fields=writeFields[tool] as readonly string[];
+ const allowed=new Set(['action','tool','workspace',...fields]);
+ if(Object.keys(data).some(k=>!allowed.has(k)))throw Error('Unexpected write parameter');
+ const hint=explicitWorkspaceHint(command);
+ if(data.workspace!==null&&!validText(data.workspace,120))throw Error('Invalid workspace scope');
+ let workspace=data.workspace===null?null:copied(data.workspace,command,120);
+ if(hint){if(workspace&&!sameWorkspaceName(workspace,hint))throw Error('Conflicting workspace scope');workspace=hint;}
+ const input:BusinessInput={task:tool as BusinessTask,language:/[\u0980-\u09ff]/.test(command)?'bn':'en'};
+ // No history, guessed identifiers, or model-generated text in mutable values.
+ for(const k of fields){
+  if(data[k]===undefined||data[k]===null)continue;
+  if((k==='active'||tool==='ai-enabled'&&k==='value')){
+   const v=data[k];
+   if(v!=='true'&&v!=='false')throw Error('Invalid on/off value');
+   const on=/(?:\benable\b|\bactivate\b|\bactive\b|\bturn on\b|চালু|সক্রিয়|সক্রিয়)/i.test(command);
+   const off=/(?:\bdisable\b|\bdeactivate\b|\binactive\b|\bturn off\b|বন্ধ|নিষ্ক্রিয়|নিষ্ক্রিয়)/i.test(command);
+   if(on===off||v==='true'&&!on||v==='false'&&!off)throw Error('On/off preference was not explicit');
+   Object.assign(input,{[k]:v});
+   continue;
+  }
+  const max=k==='details'?tool==='ai-prompt'?8000:tool.startsWith('knowledge-')?12000:5000:k==='sku'?80:k==='category'?100:k==='currency'?3:k==='amount'||k==='stock'||(k==='value'&&(tool==='price'||tool==='stock'))?20:160;
+  Object.assign(input,{[k]:copied(data[k],command,max)});
+ }
+ // Incomplete product proposals may return a draft, never an approval.
+ if(tool==='product-edit'&&(!input.identifier||!fields.some(k=>k!=='identifier'&&Object.hasOwn(input,k))))throw Error('Provide product and exact changes');
+ if(['price','stock','order-confirm','order-cancel','knowledge-edit','knowledge-delete'].includes(tool)&&!input.identifier)throw Error('Provide exact identifier');
+ if((tool==='order-confirm'||tool==='order-cancel')&&input.identifier&&!UUID.test(input.identifier)&&!/^#?\d{1,20}$/.test(normalizeIdentifier(input.identifier)))throw Error('Use exact order number');
+ if((tool==='price'||tool==='stock'||tool==='ai-enabled')&&!input.value)throw Error('Provide exact value');
+ if(tool==='order-create'&&!input.details||tool.startsWith('knowledge-')&&tool!=='knowledge-delete'&&(!input.value||!input.details)||tool==='ai-prompt'&&!input.details)throw Error('Provide exact content');
+ return {action:'business-write',workspace,input};
+}
 export function parseIntent(raw:string,command:string):Intent{
  const data=JSON.parse(raw) as Record<string,unknown>;
  if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid AI response');
  if(data.action==='business-read')return parseBusinessReadIntent(data,command);
+ if(data.action==='business-write')return parseBusinessWriteIntent(data,command);
  const text=typeof data.text==='string'?data.text.trim():'';
  if(data.action==='message'){
   const identifier=typeof data.identifier==='string'?normalizeIdentifier(data.identifier):'';
