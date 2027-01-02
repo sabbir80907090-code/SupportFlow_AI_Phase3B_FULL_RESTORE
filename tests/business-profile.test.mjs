@@ -39,3 +39,23 @@ test('Business Profile is a Settings subpage, never a standalone dashboard navig
  assert.match(settings,/Back to Settings/);
  assert.match(settings,/<BusinessProfile[\s\S]*?businessId=\{businessId\}[\s\S]*?canEdit=\{canManage\}/);
 });
+test('saved business profile name is canonical across workspace UI and Copilot; fallback is the same workspace only',()=>{
+ const {workspaceDisplayName}=m.exports;
+ assert.equal(typeof workspaceDisplayName,'function');
+ assert.equal(workspaceDisplayName({name:'Old name',business_profiles:{display_name:' New name '}}),'New name');
+ assert.equal(workspaceDisplayName({name:'Other business',business_profiles:null}),'Other business');
+ assert.equal(workspaceDisplayName({name:'Old name',business_profiles:[{display_name:'বাংলা দোকান'}]}),'বাংলা দোকান');
+ assert.equal(workspaceDisplayName({name:'Fallback',business_profiles:[{display_name:'A'},{display_name:'B'}]}),'Fallback');
+ assert.equal(workspaceDisplayName({name:'Fallback',business_profiles:{display_name:'  '}}),'Fallback');
+ const page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
+ const profile=readFileSync(new URL('../components/business-profile.tsx',import.meta.url),'utf8');
+ const settings=readFileSync(new URL('../components/workspace-settings.tsx',import.meta.url),'utf8');
+ const endpoint=readFileSync(new URL('../app/api/copilot/route.ts',import.meta.url),'utf8');
+ assert.match(page,/select\('id,name,created_at,business_profiles\(display_name\)'\)/);
+ assert.match(page,/name:workspaceDisplayName\(b\)/);
+ assert.match(profile,/onNameSaved\(data\.display_name\)/);
+ assert.match(settings,/onNameSaved=\{onBusinessNameSaved\}/);
+ assert.match(page,/onBusinessNameSaved=\{name=>/);
+ assert.equal((endpoint.match(/select\('name,business_profiles\(display_name\)'\)/g)||[]).length,2);
+ assert.equal((endpoint.match(/workspaceDisplayName\(workspace\)/g)||[]).length,2);
+});

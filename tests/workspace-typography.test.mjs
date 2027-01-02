@@ -14,9 +14,10 @@ test('Copilot name uses saved business name, then workspace name, never another 
  assert.equal(copilotDisplayName('',null),'Business AI');
  const page=read('app/page.tsx'),ui=read('components/admin-copilot.tsx');
  assert.match(page,/<AdminCopilot key=\{businessId\+user.id\} businessId=\{businessId\} businessName=\{activeBusiness\?\.name/);
- assert.match(ui,/from\('business_profiles'\)\.select\('display_name'\)\.eq\('business_id',businessId\)\.maybeSingle\(\)/);
+ assert.match(page,/business_profiles\(display_name\)/);
+ assert.doesNotMatch(ui,/from\('business_profiles'\)/);
  assert.doesNotMatch(ui,/BartaCare Copilot|BartaCare AI/);
- assert.match(ui,/copilotDisplayName\(businessName,profileName\)/);
+ assert.match(ui,/copilotDisplayName\(businessName,null\)/);
 });
 test('compact typography is scoped to the workspace content, keeping navigation and print unaffected',()=>{
  const page=read('app/page.tsx'),css=read('app/globals.css');

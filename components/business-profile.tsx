@@ -25,7 +25,7 @@ async function preparePhoto(file:File,kind:ProfileImage):Promise<Blob>{
   throw Error('Could not compress this image below 1 MB.');
  }finally{image.close();}
 }
-export function BusinessProfile({businessId,businessName,canEdit}:{businessId:string;businessName:string;canEdit:boolean}){
+export function BusinessProfile({businessId,businessName,canEdit,onNameSaved}:{businessId:string;businessName:string;canEdit:boolean;onNameSaved:(name:string)=>void}){
  const [saved,setSaved]=useState<Profile>(()=>emptyBusinessProfile(businessName)),[draft,setDraft]=useState<Profile>(()=>emptyBusinessProfile(businessName));
  const [loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [photos,setPhotos]=useState<Partial<Record<ProfileImage,string>>>({}),[photoLoading,setPhotoLoading]=useState(true),[photoError,setPhotoError]=useState(''),[photoBusy,setPhotoBusy]=useState<ProfileImage|null>(null);
@@ -73,9 +73,11 @@ export function BusinessProfile({businessId,businessName,canEdit}:{businessId:st
   let next:Profile;try{next=validateBusinessProfile(draft);}catch(e){setError(e instanceof Error?e.message:'Check profile fields.');return;}
   lock.current=true;setBusy(true);setError('');setNotice('');
   try{
-   const {data,error}=await sb.from('business_profiles').upsert({business_id:businessId,...next},{onConflict:'business_id'}).select(businessProfileColumns).single();
-   if(error||!data)throw Error('Save failed');
-   if(alive.current){setSaved(data as unknown as Profile);setDraft(data as unknown as Profile);setNotice('Business profile saved. AI can use the saved customer-facing details.');setEditing(false);}
+   const result=await sb.from('business_profiles').upsert({business_id:businessId,...next},{onConflict:'business_id'}).select(businessProfileColumns).single();
+   const data=result.data as unknown as Profile|null,error=result.error;
+   if(error||!data||typeof data.display_name!=='string'||!data.display_name.trim())throw Error('Save failed');
+   onNameSaved(data.display_name);
+   if(alive.current){setSaved(data);setDraft(data);setNotice('Business profile saved. AI can use the saved customer-facing details.');setEditing(false);}
   }catch{if(alive.current)setError('Profile could not be saved. Your draft is still here.');}
   finally{lock.current=false;if(alive.current)setBusy(false)}
  }
