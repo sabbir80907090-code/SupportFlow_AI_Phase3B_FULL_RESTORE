@@ -86,3 +86,16 @@ test('select-all only selects the displayed rows, and bulk confirmation snapshot
  assert.match(code,/setDeletePending\(\[...selected\]\)/);
  assert.match(code,/latest 500 loaded/);
 });
+
+test('the Products workspace keeps catalogue controls outside the vertically scrollable list',()=>{
+ const page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.match(page,/tab==='Products'\?'products-shell flex h-dvh/);
+ assert.match(page,/tab==='Products'\?'workspace-main products-main flex min-h-0/);
+ assert.match(page,/tab==='Products'\?'products-content mx-auto flex/);
+ assert.match(code,/className="product-catalogue flex/);
+ assert.match(code,/className="product-catalogue-controls shrink-0/);
+ assert.match(code,/aria-label="Scrollable product list"/);
+ assert.match(css,/\.product-catalogue \.product-list\s*\{[^}]*overflow:auto/);
+ assert.match(css,/\.product-catalogue \.responsive-products thead th\s*\{[^}]*position:sticky/);
+});

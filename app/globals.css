@@ -451,3 +451,30 @@ button:disabled {cursor:not-allowed;opacity:.55}
  .workspace-main .copilot-history-rename input,.workspace-main .inbox-filter-select {font-size:1rem}
  .workspace-main .inbox-message-text,.workspace-main .inbox-customer-name {font-size:.9375rem}
 }
+
+/* Products keeps navigation and catalogue controls still during ordinary list
+   scrolling. Expanded editors/filters and very short viewports can scroll
+   the content as a fallback rather than hiding controls or trapping focus. */
+.product-catalogue .product-list {
+ flex:1 0 10rem;
+ min-width:0;
+ overflow:auto;
+ overscroll-behavior:contain;
+}
+@media (min-width:768px){
+ .product-catalogue .responsive-products thead th {
+  position:sticky;
+  top:0;
+  z-index:2;
+  background:hsl(var(--panel));
+  box-shadow:0 1px 0 hsl(var(--line));
+ }
+}
+@media(max-width:767px){
+ .products-content {padding:.65rem}
+ .product-catalogue,.product-catalogue-controls {gap:.5rem}
+ .product-catalogue-controls > :not([hidden]) ~ :not([hidden]) {margin-top:.5rem}
+ .product-catalogue-controls > section {padding:.75rem}
+ .product-catalogue-controls [aria-label="Catalogue status"] > button {padding:.55rem}
+ .product-catalogue .product-list {padding:.125rem}
+}
