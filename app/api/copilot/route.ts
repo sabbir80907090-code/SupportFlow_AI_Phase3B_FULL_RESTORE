@@ -7,6 +7,8 @@ import {UUID,signApproval,readApproval,validText,recognizeOrderCount,formatOrder
 import {previewBusiness,approveBusiness} from '@/lib/admin-copilot-business';
 import {recognizeBusinessCommand,READ_TASKS,type BusinessInput} from '@/lib/copilot-business-commands';
 import {interpretCommand} from '@/lib/admin-copilot-provider';
+import {ATTACHMENT_REQUEST_LIMIT,validateAttachments,type Attachment} from '@/lib/copilot-attachments';
+import {analyzeAttachments} from '@/lib/copilot-attachment-provider';
 import {recognizeSmartRead,recognizeFollowUp,resolveReadFollowUp,simpleConversation,isProductAddQuestion} from '@/lib/copilot-smart-read';
 import {signProductDraft,readProductDraft,continueProductDraft} from '@/lib/copilot-product-draft';
 import {signReadContext,readReadContext} from '@/lib/copilot-read-context';
@@ -172,6 +174,23 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
    const targets=await targeted(ctx,identifier,input.text);
    return NextResponse.json({reply:targets.length?'Review the matching conversation and exact message before approving.':'No verified linked conversation found for that identifier.',targets,single:true,kind:'message'},{headers});
   }
+  if(input?.action==='attachment-analysis'){
+   if(!validText(input.command,1600))return fail('Enter a question about your attachments.');
+   let attachments:Attachment[];
+   try{attachments=validateAttachments(input.attachments);}catch(e){return fail(e instanceof Error?e.message:'Invalid attachment.');}
+   let selection:ModelSelection|undefined;
+   if(input.modelSelection!==undefined&&input.modelSelection!==null){
+    if(!canChooseCopilotModel(ctx.role))return fail('Only the business owner or admin may choose a model.',403);
+    try{selection=readModelSelection(input.modelSelection,ctx);}catch(e){return fail(e instanceof Error?e.message:'Invalid model choice',409);}
+   }
+   try{
+    const result=await analyzeAttachments(ctx.database,ctx.businessId,input.command,attachments,selection);
+    const bn=/[\u0980-\u09ff]/.test(input.command);
+    const limitation=result.videoMode==='frames'?(bn?'ভিডিওর নির্বাচিত দৃশ্য বিশ্লেষণ করা হয়েছে; শব্দ অন্তর্ভুক্ত নয়।\n\n':'Analyzed selected still frames only; no video audio.\n\n'):'';
+    const ending=result.truncated?(bn?'\n\nউত্তরটি মডেলের সীমায় সংক্ষিপ্ত হয়েছে।':'\n\nThe model response reached its output limit.'):'';
+    return NextResponse.json({...result,reply:limitation+result.reply+ending,targets:[],kind:'attachment-analysis'},{headers});
+   }catch(e){return fail(e instanceof Error?e.message:'Attachment analysis unavailable.',503);}
+  }
   if(input?.action==='preview'){
    if(!validText(input.command,1600))return fail('Enter a clear command.');
    const greeting=simpleConversation(input.command);
@@ -278,29 +297,32 @@ async function dispatch(ctx:Context,input:any,previous:BusinessInput|null=null,t
 export async function POST(req:NextRequest){
  try{
   const ctx=await authorize(req);if(!ctx)return fail('Owner, Admin or Moderator access required.',403);
-  const raw=await req.text();if(raw.length>250000)return fail('Request too large.',413);
+  const raw=await req.text();if(Buffer.byteLength(raw,'utf8')>ATTACHMENT_REQUEST_LIMIT)return fail('Request too large.',413);
   let input;try{input=JSON.parse(raw)}catch{return fail('Invalid request.')}
   if(!input||typeof input!=='object'||Array.isArray(input))return fail('Invalid request.');
+  if(input.action!=='attachment-analysis'&&raw.length>250000)return fail('Request too large.',413);
   // Model discovery is explicit, restricted to the business owner/admin and
   // never returns plaintext credentials, key hints or models not listed by that key.
   if(input.action==='models-list'){
    if(!canChooseCopilotModel(ctx.role))return NextResponse.json({canSelect:false,keys:[]},{headers});
-   const {data,error}=await ctx.database.from('support_ai_api_keys').select('id,label,provider,model').eq('business_id',ctx.businessId).eq('enabled',true).order('priority',{ascending:true}).limit(10);
+   const {data,error}=await ctx.database.from('support_ai_api_keys').select('id,label,provider,provider_name,model').eq('business_id',ctx.businessId).eq('enabled',true).order('priority',{ascending:true}).limit(10);
    if(error||!data)return fail('Unable to load enabled AI keys.',503);
-   return NextResponse.json({canSelect:true,keys:data.filter(k=>['gemini','openai','anthropic'].includes(k.provider)).map(k=>({id:k.id,label:k.label,provider:k.provider,configuredModel:k.model}))},{headers});
+   return NextResponse.json({canSelect:true,keys:data.filter(k=>['gemini','openai','anthropic','custom'].includes(k.provider)).map(k=>({id:k.id,label:k.label,provider:k.provider,providerName:k.provider_name??undefined,configuredModel:k.model}))},{headers});
   }
   if(input.action==='models-discover'){
    if(!canChooseCopilotModel(ctx.role))return fail('Only the business owner or admin may choose a model.',403);
    if(typeof input.keyId!=='string'||!UUID.test(input.keyId))return fail('Invalid API key selection.');
-   const {data:key,error}=await ctx.database.from('support_ai_api_keys').select('id,provider,key_ciphertext').eq('id',input.keyId).eq('business_id',ctx.businessId).eq('enabled',true).maybeSingle();
+   const {data:key,error}=await ctx.database.from('support_ai_api_keys').select('id,provider,provider_name,model,key_ciphertext,base_url').eq('id',input.keyId).eq('business_id',ctx.businessId).eq('enabled',true).maybeSingle();
    if(error)return fail('Unable to load API key.',503);
-   if(!key||!['gemini','openai','anthropic'].includes(key.provider))return fail('Enabled API key not found.',404);
+   if(!key||!['gemini','openai','anthropic','custom'].includes(key.provider))return fail('Enabled API key not found.',404);
    try{
     const apiKey=decryptChannelCredential(key.key_ciphertext,key.id);
-    const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000);
-    const choices=rankCopilotChoices(key.provider as AiProvider,result.models).map((model,index)=>{
+    const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000,key.base_url??undefined);
+    const models=rankCopilotChoices(key.provider as AiProvider,result.models);
+    const ordered=key.provider==='custom'&&models.includes(key.model)?[key.model,...models.filter(m=>m!==key.model)]:models;
+    const choices=ordered.map((model,index)=>{
      const selection={keyId:key.id,provider:key.provider as AiProvider,model};
-     return {...selection,recommended:index===0,token:signModelSelection(selection,ctx)};
+     return {...selection,providerName:key.provider_name??undefined,recommended:index===0,token:signModelSelection(selection,ctx)};
     });
     return NextResponse.json({choices,discoveredAt:result.discoveredAt},{headers});
    }catch{return fail('Unable to find compatible models for this API key. Check provider access and retry.',503);}

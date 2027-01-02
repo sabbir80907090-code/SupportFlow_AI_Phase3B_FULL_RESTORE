@@ -1,13 +1,15 @@
-export type AiProvider='gemini'|'openai'|'anthropic';
+import {discoverCustomModels,validCustomModel} from './custom-ai-provider';
+export type AiProvider='gemini'|'openai'|'anthropic'|'custom';
 export type DiscoveredModels={models:string[];recommended:string;discoveredAt:string};
 type ModelItem={id?:unknown;name?:unknown;supportedGenerationMethods?:unknown};
 const validId=(id:string)=>id.length>=2&&id.length<=100&&/^[a-zA-Z0-9._:-]+$/.test(id);
 const preferred:Record<AiProvider,string[]>={
  gemini:['gemini-flash-lite-latest','gemini-flash-latest','gemini-2.5-flash-lite','gemini-2.5-flash','gemini-pro-latest'],
  openai:['gpt-4.1-mini','gpt-4o-mini','gpt-4.1','gpt-4o'],
- anthropic:['claude-haiku-4-5','claude-sonnet-4-5','claude-opus-4-1']
+ anthropic:['claude-haiku-4-5','claude-sonnet-4-5','claude-opus-4-1'],custom:[]
 };
 export function compatibleModel(provider:AiProvider,item:ModelItem):string|null{
+ if(provider==='custom')return validCustomModel(item.id)?item.id:null;
  const id=String(provider==='gemini'?item.name??'':item.id??'').replace(/^models\//,'');
  if(!validId(id))return null;
  if(provider==='gemini'){
@@ -25,15 +27,16 @@ export function compatibleModel(provider:AiProvider,item:ModelItem):string|null{
  return id;
 }
 export function rankModels(provider:AiProvider,ids:string[],limit=150):DiscoveredModels{
- const models=[...new Set(ids.filter(validId))].sort((a,b)=>{
+ const models=[...new Set(ids.filter(provider==='custom'?validCustomModel:validId))].sort((a,b)=>{
   const ai=preferred[provider].indexOf(a),bi=preferred[provider].indexOf(b);
   if(ai!==-1||bi!==-1)return (ai===-1?999:ai)-(bi===-1?999:bi);
   return a.localeCompare(b);
  }).slice(0,Math.max(1,Math.min(1000,limit)));
  return {models,recommended:models[0]??'',discoveredAt:new Date().toISOString()};
 }
-export async function discoverAiModels(provider:AiProvider,apiKey:string,limit=150):Promise<DiscoveredModels>{
- const endpoint:Record<AiProvider,string>={
+export async function discoverAiModels(provider:AiProvider,apiKey:string,limit=150,baseUrl?:string):Promise<DiscoveredModels>{
+ if(provider==='custom')return discoverCustomModels(baseUrl??'',apiKey,limit);
+ const endpoint:Record<Exclude<AiProvider,'custom'>,string>={
   gemini:'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
   openai:'https://api.openai.com/v1/models',
   anthropic:'https://api.anthropic.com/v1/models?limit=100'

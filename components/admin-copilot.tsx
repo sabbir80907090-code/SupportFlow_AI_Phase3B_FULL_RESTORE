@@ -1,23 +1,25 @@
 'use client';
 
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen,Pencil} from 'lucide-react';
+import {AlertCircle,ArrowRight,Check,CheckCircle2,Clock3,Globe,LoaderCircle,MessageSquare,PackageSearch,ListOrdered,Plus,Send,ShieldCheck,X,ArrowUp,Menu,Search,Sparkles,SlidersHorizontal,Copy,ChevronDown,SquarePen,Pencil,FileText,Film} from 'lucide-react';
 import {CopilotBusinessTools,BusinessItems,type BusinessApproval,type BusinessItem} from './copilot-business-tools';
 import type {BusinessInput} from '@/lib/copilot-business-commands';
 import {getSupabase} from '@/lib/supabase';
 import {groupThreads,shouldSendOnEnter,initialCopilotThread,parseCopilotSession,shouldStartNewCopilotChat,latestExchangeScrollTop,copilotDisplayName} from '@/lib/copilot-chat-ui';
 import {CopilotModelPicker,type CopilotChoice} from './copilot-model-picker';
 import {useVoiceTyping,VoiceTypingControl,VoiceTypingStatus} from './voice-typing';
+import {ATTACHMENT_MAX_COUNT,ATTACHMENT_REQUEST_LIMIT,type Attachment} from '@/lib/copilot-attachments';
+import {prepareCopilotAttachment} from '@/lib/copilot-attachment-client';
 
 type Target={id:string;name:string;recipient:string;channel:string;label?:string;text:string;blocked:string|null;token:string|null;expiresAt?:number|null};
 type Result={id:string;status:string;error?:string;outboxId?:string};
 type ScanSummary={checked:number;unverifiedLinks:number;unknownStock:number;matchedConversations:number;olderOrders:boolean;limitReached:boolean};
-type Preview={reply:string;targets:Target[];readContext?:string;single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview'|'business-draft';productDraft?:BusinessInput;productDraftContext?:string;businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
+type Preview={reply:string;targets:Target[];readContext?:string;single?:boolean;stockContext?:boolean;kind?:'message'|'clarify'|'stock-scan'|'stock-draft'|'order-count'|'business-read'|'business-preview'|'business-draft'|'attachment-analysis';productDraft?:BusinessInput;productDraftContext?:string;businessApproval?:BusinessApproval;items?:BusinessItem[];summary?:ScanSummary;orderCount?:{count:number;status:string}};
 type Turn={role:'admin';text:string;own?:boolean;historical?:boolean}|{role:'assistant';preview:Preview}|{role:'assistant';results:Result[]};
 type Thread={id:string;title:string;updated_at:string;canRename?:boolean};
 type HistoryRow={id:number;own:boolean;prompt:string;reply:string;items:{label:string;value:string}[]};
 const historyTurns=(rows:HistoryRow[]):Turn[]=>rows.flatMap(row=>[{role:'admin',text:row.prompt,own:row.own,historical:true},{role:'assistant',preview:{reply:row.reply,targets:[],items:row.items}}] as Turn[]);
-type Request={action:'preview';command:string;stockContext:boolean;readContext?:string|null;productDraftContext?:string}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
+type Request={action:'attachment-analysis';command:string;attachments:Attachment[]}|{action:'preview';command:string;stockContext:boolean;readContext?:string|null;productDraftContext?:string}|{action:'scan'|'stock-notices';language:'bn'|'en'}|{action:'message-preview';identifier:string;text:string}|{action:'business-task';input:BusinessInput};
 const secondary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 py-2.5 text-sm font-semibold text-ink hover:border-brand hover:bg-canvas disabled:opacity-50';
 const primary='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50';
 const field='w-full min-w-0 rounded-xl border border-line bg-canvas px-3 py-3 text-base text-ink outline-none focus:border-brand';
@@ -36,6 +38,8 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState<'preview'|'approve'|null>(null),[error,setError]=useState('');
  const [results,setResults]=useState<Result[]>([]),[stockContext,setStockContext]=useState(false),[guided,setGuided]=useState(false);
  const [identifier,setIdentifier]=useState(''),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[now,setNow]=useState(0);
+ const [attachments,setAttachments]=useState<Attachment[]>([]),[filePreparing,setFilePreparing]=useState(false),[attachmentError,setAttachmentError]=useState('');
+ const fileInput=useRef<HTMLInputElement>(null);
  const [lastRequest,setLastRequest]=useState<{request:Request;label:string}|null>(null);
  const [approvalUncertain,setApprovalUncertain]=useState(false);
  const [readContext,setReadContext]=useState<string|null>(null);
@@ -44,7 +48,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  const [renameId,setRenameId]=useState<string|null>(null),[renameTitle,setRenameTitle]=useState(''),[renameError,setRenameError]=useState(''),[renameBusy,setRenameBusy]=useState(false);
  const [moreTurns,setMoreTurns]=useState(false),[oldest,setOldest]=useState<number|null>(null),[restoredContext,setRestoredContext]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(''),[toolsOpen,setToolsOpen]=useState(false),[modelOpen,setModelOpen]=useState(false),[copyStatus,setCopyStatus]=useState(''),[copiedIndex,setCopiedIndex]=useState<number|null>(null);
- const voice=useVoiceTyping({value:command,onChange:setCommand,maxLength:1600,disabled:Boolean(busy)||historyBusy||renameBusy||confirming});
+ const voice=useVoiceTyping({value:command,onChange:setCommand,maxLength:1600,disabled:Boolean(busy)||filePreparing||historyBusy||renameBusy||confirming});
  const toolsPanel=useRef<HTMLDivElement>(null),toolsTrigger=useRef<HTMLButtonElement>(null);
  const historyPane=useRef<HTMLElement>(null),historyTrigger=useRef<HTMLButtonElement>(null),copilotRoot=useRef<HTMLElement>(null);
  const lastActivity=useRef(Date.now()),lastWrite=useRef(0);
@@ -178,7 +182,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  // Record completion as activity, including the initial history load and a reply finishing.
  useEffect(()=>{if(!historyBusy&&!busy){const at=Date.now();lastActivity.current=at;rememberSession(threadId,at);}},[threadId,historyBusy,busy,sessionKey]);
  async function ask(payload:object){
-  const data=await askRaw({...payload,history:true,threadId,...((payload as {action?:string}).action==='preview'&&modelChoice?{modelSelection:modelChoice.token}:{})});
+  const data=await askRaw({...payload,history:true,threadId,...(['preview','attachment-analysis'].includes((payload as {action?:string}).action??'')&&modelChoice?{modelSelection:modelChoice.token}:{})});
   if(data.historySaved===false)setHistoryError('This exchange was not saved. Keep this screen open if needed.');
   else if(data.historySaved===true){
    setThreadId(data.threadId);setHistoryError('');setRestoredContext(Boolean(data.readContext)||restoredContext);
@@ -217,12 +221,42 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
   if(eligible.length)return window.confirm(tr('Discard the unsent message preview?','আগের না-পাঠানো মেসেজের খসড়া বাতিল করবেন?'));
   return true;
  }
+ async function addAttachments(files:FileList|null){
+  if(!files?.length||lock.current)return;
+  const chosen=Array.from(files);
+  if(attachments.length+chosen.length>ATTACHMENT_MAX_COUNT){setAttachmentError(tr('Choose up to 3 files.','সর্বোচ্চ ৩টি ফাইল বেছে নিন।'));return;}
+  lock.current=true;setFilePreparing(true);setAttachmentError('');
+  try{
+   const newFiles:Attachment[]=[];
+   for(const file of chosen)newFiles.push(await prepareCopilotAttachment(file));
+   const combined=[...attachments,...newFiles];
+   if(combined.filter(a=>a.kind==='video').length>1)throw Error('Choose one video at a time.');
+   // Keep short native video only when the whole request fits. If necessary
+   // retain its timestamped frames and tell the user before the request.
+   let fitted=combined;
+   if(new TextEncoder().encode(JSON.stringify(fitted)).length>ATTACHMENT_REQUEST_LIMIT-10_000){
+    fitted=combined.map(a=>a.kind==='video'?{...a,data:undefined}:a);
+   }
+   if(new TextEncoder().encode(JSON.stringify(fitted)).length>ATTACHMENT_REQUEST_LIMIT-10_000)throw Error('Combined files are too large. Remove or reduce a file.');
+   setAttachments(fitted);
+  }catch(e){setAttachmentError(e instanceof Error?e.message:'File could not be attached.');}
+  finally{lock.current=false;setFilePreparing(false);}
+ }
+ function submitComposer(){
+  if(disabled||voice.isActive()||(!command.trim()&&!attachments.length))return;
+  if(attachments.length){
+   const prompt=command.trim()||tr('Describe and summarize these attachments.','এই ফাইলগুলোর তথ্য বিশ্লেষণ করে সংক্ষেপে বলো।');
+   const label=(command.trim()?command.trim()+'\n':'')+attachments.map(a=>'📎 '+a.name).join('\n');
+   void run({action:'attachment-analysis',command:prompt,attachments},label);
+  }else void run({action:'preview',command,stockContext,readContext,productDraftContext:preview?.productDraftContext},command);
+ }
  async function run(request:Request,label:string){
   if(lock.current||!mayDiscard())return;
   voice.cancel();lock.current=true;setBusy('preview');setError('');setPreview(null);setReadContext(null);setSelected([]);setResults([]);setApprovalUncertain(false);setGuided(false);
-  setModelOpen(false);setToolsOpen(false);setCopyStatus('');setCopiedIndex(null);setLastRequest({request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
+  setModelOpen(false);setToolsOpen(false);setCopyStatus('');setCopiedIndex(null);setLastRequest(request.action==='attachment-analysis'?null:{request,label});setTurns(prev=>[...prev,{role:'admin',text:label}]);if(request.action==='preview')setCommand('');
   try{
    const data=await ask(request) as Preview;
+   if(request.action==='attachment-analysis'){setAttachments([]);setAttachmentError('');setCommand('');}
    setTurns(prev=>[...prev,{role:'assistant',preview:data}]);setPreview(data);setNow(Date.now());setStockContext(data.stockContext===true);setReadContext(typeof data.readContext==='string'?data.readContext:null);
   }catch(e){
    setError(e instanceof Error?e.message:'Request failed.');
@@ -235,7 +269,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  function clearConversation(focusComposer=true){
   voice.cancel();
   cancelRename();setRestoredContext(false);setMoreTurns(false);setOldest(null);setCopyStatus('');setCopiedIndex(null);setModelOpen(false);setToolsOpen(false);
-  setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
+  setAttachments([]);setAttachmentError('');setTurns([]);setPreview(null);setReadContext(null);setSelected([]);setResults([]);setError('');setCommand('');setStockContext(false);setGuided(false);setIdentifier('');setMessage('');setLastRequest(null);setApprovalUncertain(false);if(focusComposer)composer.current?.focus();
  }
  function reset(){
   if(lock.current||!mayDiscard())return;
@@ -243,7 +277,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
  }
  // A timer never discards local work or an unconfirmed action. The next
  // explicit prompt opens a new server thread; existing history stays untouched.
- const protectedWork=Boolean(voice.active||command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||preview?.productDraft||approvalUncertain||error||historyError);
+ const protectedWork=Boolean(voice.active||attachments.length||filePreparing||command.trim()||identifier.trim()||message.trim()||guided||toolsOpen||modelOpen||historyOpen||renameBusy||confirming||busy||historyBusy||pending||preview?.businessApproval||preview?.productDraft||approvalUncertain||error||historyError);
  useEffect(()=>{
   function checkIdle(){
    if(!shouldStartNewCopilotChat({now:Date.now(),lastActivityAt:lastActivity.current,hasChat:Boolean(threadId||turns.length),protectedWork:protectedWork||lock.current||Boolean(copilotRoot.current?.querySelector('dialog[open]'))}))return;
@@ -319,7 +353,7 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
   catch{setCopiedIndex(null);setCopyStatus(tr('Could not copy. Select the text manually.','কপি করা যায়নি। লেখাটি নির্বাচন করুন।'));}
  }
  const grouped=groupThreads(threads,historyQuery);
- const disabled=Boolean(busy)||historyBusy||renameBusy;
+ const disabled=Boolean(busy)||historyBusy||renameBusy||filePreparing;
  const examples=[
   ...(canManageProducts?[{text:tr('Can you add a product?','তুমি কি প্রোডাক্ট এড করতে পারবে?'),label:tr('Add a product','পণ্য যোগ করুন'),icon:Plus}]:[]),
   {text:tr('How many confirmed orders today?','আজকের কনফার্ম অর্ডার কয়টা?'),label:tr('Today’s orders','আজকের অর্ডার'),icon:ListOrdered},
@@ -450,10 +484,21 @@ export function AdminCopilot({businessId,businessName,actorId,canManageProducts,
     </form>}
 
       </div>}
-     <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();if(command.trim()&&!disabled&&!voice.isActive())void run({action:'preview',command,stockContext,readContext,productDraftContext:preview?.productDraftContext},command);}}>
+     <form className="copilot-composer-inner" onSubmit={e=>{e.preventDefault();submitComposer();}}>
+      <input ref={fileInput} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.pdf,.txt,.csv" className="sr-only" tabIndex={-1} aria-label={tr('Choose attachment files','ফাইল বেছে নিন')} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/>
+      {(attachments.length>0||filePreparing||attachmentError)&&<div className="copilot-attachment-preview">
+       <div className="flex flex-wrap gap-2">{attachments.map((a,i)=><div key={i} className="copilot-attachment-card">
+        {a.kind==='image'?<img alt="" src={'data:'+a.mime+';base64,'+a.data}/>:a.kind==='video'?<img alt="" src={'data:image/jpeg;base64,'+a.frames[0].data}/>:<FileText size={25} className="shrink-0 text-brand"/>}
+        <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold" title={a.name}>{a.name}</p><p className="text-[10px] text-subtle">{a.kind==='video'?(a.data?tr('Video / stills','ভিডিও / দৃশ্য'):tr('Sampled frames only','শুধু নির্বাচিত দৃশ্য')):a.kind==='image'?'Image':a.kind==='pdf'?'PDF':'Text'}</p></div>
+        <button type="button" className="copilot-attachment-remove" aria-label={tr('Remove ','সরান ')+a.name} disabled={disabled} onClick={()=>{setAttachments(prev=>prev.filter((_,ix)=>ix!==i));setAttachmentError('');}}><X size={15}/></button>
+       </div>)}</div>
+       {filePreparing&&<p role="status" className="flex items-center gap-1 text-xs text-subtle"><LoaderCircle size={14} className="animate-spin"/>{tr('Preparing files…','ফাইল প্রস্তুত হচ্ছে…')}</p>}
+       {attachmentError&&<p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{attachmentError}</p>}
+       {attachments.length>0&&<p className="text-[11px] text-subtle">{tr('Files go to the selected AI provider on Send; originals are not saved in chat. Video stills have no audio.','Send দিলে ফাইল AI প্রোভাইডারে যাবে; মূল ফাইল চ্যাটে সংরক্ষিত হবে না। নির্বাচিত ভিডিও দৃশ্যে শব্দ নেই।')}</p>}
+      </div>}
       <label htmlFor="copilot-command" className="sr-only">{tr('Ask '+assistantName,assistantName+'-কে নির্দেশ দিন')}</label>
-      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&!voice.isActive()&&command.trim())e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
-      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled||voice.active} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled||voice.active} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><VoiceTypingControl voice={voice} disabled={disabled||confirming} language={language} onOpen={()=>{setToolsOpen(false);setGuided(false);setModelOpen(false);}}/><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||voice.active||!command.trim()}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
+      <textarea ref={composer} id="copilot-command" aria-label={tr('Admin command','AI-কে নির্দেশ দিন')} maxLength={1600} rows={1} value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={e=>{if(shouldSendOnEnter({key:e.key,shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,altKey:e.altKey,metaKey:e.metaKey,isComposing:e.nativeEvent.isComposing},window.matchMedia('(pointer: fine)').matches)){e.preventDefault();if(!disabled&&!voice.isActive()&&(command.trim()||attachments.length))e.currentTarget.form?.requestSubmit();}}} placeholder={tr('Write a message…','একটি মেসেজ লিখুন…')} className="copilot-composer-input" disabled={disabled}/>
+      <div className="copilot-composer-toolbar"><div className="copilot-composer-actions"><button type="button" className="copilot-attachment-trigger" aria-label={tr('Attach files','ফাইল যুক্ত করুন')} title={tr('Attach image, video or document','ছবি, ভিডিও বা ডকুমেন্ট যুক্ত করুন')} disabled={disabled||voice.active||attachments.length>=ATTACHMENT_MAX_COUNT} onClick={()=>{setToolsOpen(false);setModelOpen(false);setGuided(false);fileInput.current?.click();}}><Plus size={21}/></button><button type="button" ref={toolsTrigger} className="copilot-tools-button" aria-controls="copilot-tools-panel" aria-expanded={toolsOpen||guided} disabled={disabled||voice.active} onClick={()=>{if(toolsOpen||guided){setToolsOpen(false);setGuided(false);}else{setModelOpen(false);setToolsOpen(true);}}}><SlidersHorizontal size={17}/><span>{tr('Tools','টুলস')}</span></button><CopilotModelPicker language={language} value={modelChoice} disabled={disabled||voice.active} onChange={setModelChoice} request={askRaw} open={modelOpen} onOpenChange={open=>{setModelOpen(open);if(open){setToolsOpen(false);setGuided(false);}}}/>{command.length>1300&&<span className="copilot-character-count text-xs text-subtle">{command.length}/1600</span>}</div><VoiceTypingControl voice={voice} disabled={disabled||confirming} language={language} onOpen={()=>{setToolsOpen(false);setGuided(false);setModelOpen(false);}}/><button type="submit" aria-label={tr('Send message','মেসেজ পাঠান')} title={tr('Send message','মেসেজ পাঠান')} className="copilot-send-button" disabled={disabled||voice.active||(!command.trim()&&!attachments.length)}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<ArrowUp size={22} strokeWidth={2.5}/>}</button></div>
      </form>
      </div>
      <VoiceTypingStatus voice={voice} language={language}/>

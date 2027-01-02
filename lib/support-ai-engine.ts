@@ -3,6 +3,7 @@ import {supportAgentInstruction} from '@/lib/support-agents';
 import {extractOrderContacts,orderOutputInstruction,parseOrderAnswer,isOrderControl,orderResponseSchema,safeOrderFormatFallback} from '@/lib/support-order-intake';
 import {catalogFacts,selectCatalog,validCatalogImagePath,providerHistory,type CatalogImage} from '@/lib/support-product-context';
 import {adminDb} from '@/lib/telegram-server';
+import {customOpenAiRequest,validCustomModel} from '@/lib/custom-ai-provider';
 import {decryptChannelCredential} from '@/lib/support-channel-credentials';
 import {providerTokenUsage} from '@/lib/support-ai-usage';
 import {businessProfileColumns,profileLinkReply,profileReference} from '@/lib/business-profile';
@@ -82,7 +83,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
      return data==='queued'?'queued':'skipped';
    }
    const profileFacts=profileReference(profileData);
-   const {data:storedKeys,error:keysError}=await db.from('support_ai_api_keys').select('id,provider,model,key_ciphertext').eq('business_id',job.business_id).eq('enabled',true).order('priority',{ascending:true}).limit(10);
+   const {data:storedKeys,error:keysError}=await db.from('support_ai_api_keys').select('id,provider,model,key_ciphertext,base_url').eq('business_id',job.business_id).eq('enabled',true).order('priority',{ascending:true}).limit(10);
    if(keysError)throw Error('business_keys_unavailable');
    if(!storedKeys?.length)throw Error('business_ai_key_missing');
    const {data:articles,error:ke}=await db.from('knowledge_articles').select('title,content,category,website_managed').eq('business_id',job.business_id).order('website_managed',{ascending:true}).order('updated_at',{ascending:false}).limit(12);
@@ -132,7 +133,7 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
    for(const stored of (control?[]:storedKeys)){
      let apiKey:string;
      try{apiKey=decryptChannelCredential(stored.key_ciphertext,stored.id)}catch{lastError='credential_invalid';continue}
-     for(const withImages of (images.length?[true,false]:[false])){
+     for(const withImages of (images.length&&stored.provider!=='custom'?[true,false]:[false])){
      const requestImages=withImages?images:[];
      const requestInstruction=finalInstruction+'\n'+supportAgentInstruction(latestText,activeDraft)+(withImages?'':'\nNo catalog photos are attached to this request. Do not claim to have inspected a photo or confirm visual details.');
      try{
@@ -141,6 +142,8 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
          response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(stored.model)+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':apiKey},body:JSON.stringify({systemInstruction:{parts:[{text:requestInstruction}]},contents:providerHistory('gemini',history,requestImages),generationConfig:{temperature:0.3,maxOutputTokens:2048,responseMimeType:'application/json',responseSchema:orderResponseSchema}}),signal:AbortSignal.timeout(25000),cache:'no-store'});
        }else if(stored.provider==='openai'){
          response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+apiKey},body:JSON.stringify({model:stored.model,messages:[{role:'system',content:requestInstruction},...providerHistory('openai',history,requestImages)],max_completion_tokens:1024}),signal:AbortSignal.timeout(25000),cache:'no-store'});
+       }else if(stored.provider==='custom'){
+         response=await customOpenAiRequest(stored.base_url,apiKey,'chat/completions',{model:stored.model,messages:[{role:'system',content:requestInstruction},...providerHistory('openai',history,[])],max_tokens:1024},25000);
        }else if(stored.provider==='anthropic'){
          response=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01'},body:JSON.stringify({model:stored.model,system:requestInstruction,max_tokens:1024,messages:providerHistory('anthropic',history,requestImages)}),signal:AbortSignal.timeout(25000),cache:'no-store'});
        }else{continue}
@@ -154,12 +157,12 @@ export async function processSupportAiJob(jobId:string):Promise<Outcome>{
            business_id:job.business_id,job_id:job.id,api_key_id:stored.id,
            provider:stored.provider,
            // Prefer the exact provider-reported model over mutable configured aliases.
-           model:(()=>{const resolved=String(payload.modelVersion??payload.model??'').replace(/^models\//,'');return /^[a-zA-Z0-9._:-]{2,120}$/.test(resolved)?resolved:stored.model})(),
+           model:(()=>{const rawModel=String(payload.modelVersion??payload.model??'');const resolved=stored.provider==='custom'?rawModel:rawModel.replace(/^models\//,'');return (stored.provider==='custom'?validCustomModel(resolved):/^[a-zA-Z0-9._:-]{2,120}$/.test(resolved))?resolved:stored.model})(),
            input_tokens:usage.inputTokens,output_tokens:usage.outputTokens,total_tokens:usage.totalTokens
          });
          if(usageError)console.error('AI usage logging unavailable',usageError.code);
        }catch{console.error('AI usage logging unavailable');}
-       answer=String((stored.provider==='gemini'?payload.candidates?.[0]?.content?.parts?.map((p:{text?:string})=>p.text??'').join(''):stored.provider==='openai'?payload.choices?.[0]?.message?.content:payload.content?.filter((p:{type:string})=>p.type==='text').map((p:{text?:string})=>p.text??'').join(''))??'').trim();
+       answer=String((stored.provider==='gemini'?payload.candidates?.[0]?.content?.parts?.map((p:{text?:string})=>p.text??'').join(''):(stored.provider==='openai'||stored.provider==='custom')?payload.choices?.[0]?.message?.content:payload.content?.filter((p:{type:string})=>p.type==='text').map((p:{text?:string})=>p.text??'').join(''))??'').trim();
        if(answer){try{parseOrderAnswer(answer,products??[],inbound.map(m=>String(m.text)));break}catch{answer='';lastError='invalid_order_response';continue}}
        lastError='empty_answer';
      }catch{lastError='provider_request_failed';break}

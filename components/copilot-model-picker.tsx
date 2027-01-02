@@ -3,23 +3,24 @@ import {useEffect,useRef,useState} from 'react';
 import {Check,ChevronDown,LoaderCircle,KeyRound,Sparkles,X} from 'lucide-react';
 import {modelDisplay} from '@/lib/copilot-model-display';
 
-export type CopilotChoice={keyId:string;provider:'openai'|'anthropic'|'gemini';model:string;token:string;recommended:boolean};
-type Key={id:string;label:string;provider:CopilotChoice['provider'];configuredModel:string};
+export type CopilotChoice={keyId:string;provider:'openai'|'anthropic'|'gemini'|'custom';providerName?:string;model:string;token:string;recommended:boolean};
+type Key={id:string;label:string;provider:CopilotChoice['provider'];configuredModel:string;providerName?:string};
 type Props={language:'bn'|'en';value:CopilotChoice|null;disabled:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onChange:(choice:CopilotChoice|null)=>void;request:(payload:object)=>Promise<any>};
-const providerName={openai:'OpenAI',anthropic:'Anthropic',gemini:'Google Gemini'};
+const providerName={openai:'OpenAI',anthropic:'Anthropic',gemini:'Google Gemini',custom:'Custom API'};
 export function CopilotModelPicker({language,value,disabled,open,onOpenChange,onChange,request}:Props){
  const tr=(en:string,bn:string)=>language==='bn'?bn:en;
  const wrapper=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),seq=useRef(0);
  const [keys,setKeys]=useState<Key[]>([]),[keyId,setKeyId]=useState(''),[choices,setChoices]=useState<CopilotChoice[]>([]);
+ const [modelSearch,setModelSearch]=useState('');
  const [busy,setBusy]=useState(false),[canSelect,setCanSelect]=useState(true),[error,setError]=useState('');
  function close(){seq.current++;setBusy(false);onOpenChange(false);trigger.current?.focus();}
  function choose(choice:CopilotChoice|null){onChange(choice);close();}
  async function discover(id:string,run:number){
-  setKeyId(id);setChoices([]);setError('');
+  setKeyId(id);setChoices([]);setModelSearch('');setError('');
   if(!id){setBusy(false);return;}
   try{
    const result=await request({action:'models-discover',keyId:id});
-   if(seq.current===run)setChoices(Array.isArray(result.choices)?result.choices.slice(0,4):[]);
+   if(seq.current===run)setChoices(Array.isArray(result.choices)?(result.choices[0]?.provider==='custom'?result.choices:result.choices.slice(0,4)):[]);
   }catch(e){if(seq.current===run)setError(e instanceof Error?e.message:'Model discovery unavailable.');}
   finally{if(seq.current===run)setBusy(false);}
  }
@@ -55,8 +56,9 @@ export function CopilotModelPicker({language,value,disabled,open,onOpenChange,on
   return()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',onKey);};
  },[open,onOpenChange]);
  const currentKey=keys.find(k=>k.id===keyId);
+ const shownChoices=currentKey?.provider==='custom'?choices.filter(choice=>choice.model.toLowerCase().includes(modelSearch.trim().toLowerCase())).slice(0,100):choices;
  return <div className="copilot-model-anchor" ref={wrapper}>
-  <button type="button" ref={trigger} disabled={disabled} onClick={()=>open?close():onOpenChange(true)} aria-expanded={open} aria-controls="copilot-model-menu" aria-label={tr('Choose Copilot model','Copilot মডেল বেছে নিন')} title={value?providerName[value.provider]+' · '+value.model:tr('Automatic model selection','স্বয়ংক্রিয় মডেল নির্বাচন')} className="copilot-model-trigger">
+  <button type="button" ref={trigger} disabled={disabled} onClick={()=>open?close():onOpenChange(true)} aria-expanded={open} aria-controls="copilot-model-menu" aria-label={tr('Choose Copilot model','Copilot মডেল বেছে নিন')} title={value?(value.providerName??providerName[value.provider])+' · '+value.model:tr('Automatic model selection','স্বয়ংক্রিয় মডেল নির্বাচন')} className="copilot-model-trigger">
    <Sparkles size={16} className="shrink-0"/>
    <span className="min-w-0 truncate">{value?modelDisplay(value.provider,value.model,language).name:tr('Auto · Model','Auto · মডেল')}</span><ChevronDown size={15} className="shrink-0"/>
   </button>
@@ -72,14 +74,15 @@ export function CopilotModelPicker({language,value,disabled,open,onOpenChange,on
 
     {!canSelect&&<p className="copilot-model-notice">{tr('The business owner or admin controls model selection.','ব্যবসার Owner বা Admin মডেল নির্বাচন করেন।')}</p>}
     {canSelect&&keys.length>0&&<>
-     {keys.length>1?<label className="copilot-model-key-row"><KeyRound size={17} className="shrink-0 text-subtle"/><span className="copilot-model-key-label">{tr('API key','API key')}</span><select aria-label={tr('Select an enabled API key','চালু API key বেছে নিন')} value={keyId} onChange={e=>{setBusy(true);void discover(e.target.value,++seq.current);}}>{keys.map(k=><option key={k.id} value={k.id}>{providerName[k.provider]} · {k.label}</option>)}</select><ChevronDown size={15} className="shrink-0 text-subtle"/></label>:
-     <p className="copilot-model-source"><KeyRound size={15} className="shrink-0"/><span className="min-w-0 truncate">{currentKey?providerName[currentKey.provider]+' · '+currentKey.label:tr('Connected API key','সংযুক্ত API key')}</span></p>}
-     {!busy&&choices.length>0&&<div className="copilot-model-group" aria-label={tr('Available model suggestions','ব্যবহারযোগ্য মডেল সাজেশন')}>
-      {choices.map((choice,index)=>{
+     {keys.length>1?<label className="copilot-model-key-row"><KeyRound size={17} className="shrink-0 text-subtle"/><span className="copilot-model-key-label">{tr('API key','API key')}</span><select aria-label={tr('Select an enabled API key','চালু API key বেছে নিন')} value={keyId} onChange={e=>{setBusy(true);void discover(e.target.value,++seq.current);}}>{keys.map(k=><option key={k.id} value={k.id}>{k.providerName??providerName[k.provider]} · {k.label}</option>)}</select><ChevronDown size={15} className="shrink-0 text-subtle"/></label>:
+     <p className="copilot-model-source"><KeyRound size={15} className="shrink-0"/><span className="min-w-0 truncate">{currentKey?(currentKey.providerName??providerName[currentKey.provider])+' · '+currentKey.label:tr('Connected API key','সংযুক্ত API key')}</span></p>}
+     {!busy&&currentKey?.provider==='custom'&&choices.length>0&&<label className="block px-3 text-xs text-subtle">Search custom models<input type="search" value={modelSearch} onChange={e=>setModelSearch(e.target.value)} placeholder="Model ID" className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"/>{choices.length>100&&<span>Search to find more models.</span>}</label>}
+     {!busy&&shownChoices.length>0&&<div className="copilot-model-group" aria-label={tr('Available model suggestions','ব্যবহারযোগ্য মডেল সাজেশন')}>
+      {shownChoices.map((choice,index)=>{
        const selected=value?.keyId===choice.keyId&&value?.model===choice.model;
        const display=modelDisplay(choice.provider,choice.model,language);
        return <button key={choice.keyId+':'+choice.model} type="button" title={choice.model} className={'copilot-model-option '+(selected?'is-selected':'')} aria-pressed={selected} onClick={()=>choose(choice)}>
-        <span className="copilot-model-info"><span className="copilot-model-name">{display.name}{index===0&&<span className="copilot-model-badge">{tr('Top pick','সেরা সাজেশন')}</span>}</span><span className="copilot-model-hint">{display.hint}</span><span className="sr-only">Model ID: {choice.model}</span></span>
+        <span className="copilot-model-info"><span className="copilot-model-name">{display.name}{choice.recommended&&<span className="copilot-model-badge">{choice.provider==='custom'?tr('Listed first','তালিকায় প্রথম'):tr('Top pick','সেরা সাজেশন')}</span>}</span><span className="copilot-model-hint">{display.hint}</span><span className="sr-only">Model ID: {choice.model}</span></span>
         <span className="copilot-model-check">{selected&&<Check size={24} strokeWidth={2.1}/>}</span>
        </button>;
       })}

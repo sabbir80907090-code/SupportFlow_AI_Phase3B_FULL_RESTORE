@@ -204,15 +204,15 @@ button:disabled {cursor:not-allowed;opacity:.55}
 .copilot-composer-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.1rem .45rem;max-width:44rem;margin:.35rem auto 0}
 .copilot-composer-footnote {display:flex;justify-content:center;align-items:flex-start;gap:.3rem;margin:0;color:hsl(var(--subtle));font-size:.7rem;line-height:1.4;text-align:center}
 @container copilot-compose (min-width: 560px){
- .copilot-composer-inner{grid-template-columns:auto auto minmax(0,1fr) auto auto;column-gap:.3rem;align-items:end}
+ .copilot-composer-inner{grid-template-columns:auto auto auto minmax(0,1fr) auto auto;column-gap:.3rem;align-items:end}
  .copilot-composer-toolbar,.copilot-composer-actions{display:contents}
- .copilot-composer-input{grid-row:1;grid-column:3}
- .copilot-composer-inner .copilot-tools-button{grid-row:1;grid-column:1;border-color:transparent}
- .copilot-composer-inner .voice-typing-control{grid-row:1;grid-column:4}
- .copilot-composer-inner .copilot-model-anchor{grid-row:1;grid-column:2;margin:0;max-width:12rem}
+ .copilot-composer-input{grid-row:2;grid-column:4}
+ .copilot-composer-inner .copilot-tools-button{grid-row:2;grid-column:2;border-color:transparent}
+ .copilot-composer-inner .voice-typing-control{grid-row:2;grid-column:5}
+ .copilot-composer-inner .copilot-model-anchor{grid-row:2;grid-column:3;margin:0;max-width:12rem}
  .copilot-composer-inner .copilot-model-trigger{border-color:transparent;max-width:12rem}
- .copilot-composer-inner .copilot-send-button{grid-row:1;grid-column:5}
- .copilot-composer-inner .copilot-character-count{grid-row:2;grid-column:1/-1;text-align:right}
+ .copilot-composer-inner .copilot-send-button{grid-row:2;grid-column:6}
+ .copilot-composer-inner .copilot-character-count{grid-row:3;grid-column:1/-1;text-align:right}
 }
 @media(min-width:880px){.copilot-example-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.copilot-example{align-items:flex-start;flex-direction:column;min-height:120px}.copilot-example>svg:last-child{display:none}}
 
@@ -478,3 +478,17 @@ button:disabled {cursor:not-allowed;opacity:.55}
  .product-catalogue-controls [aria-label="Catalogue status"] > button {padding:.55rem}
  .product-catalogue .product-list {padding:.125rem}
 }
+
+.copilot-attachment-trigger{display:grid;place-items:center;width:34px;height:44px;flex-shrink:0;border-radius:999px;color:hsl(var(--ink));}
+.copilot-attachment-trigger:hover:not(:disabled){background:hsl(var(--brand)/.1);color:hsl(var(--brand))}
+.copilot-attachment-trigger:disabled{opacity:.45}
+.copilot-attachment-preview{padding:.4rem .4rem .25rem;display:grid;gap:.35rem;min-width:0}
+.copilot-attachment-card{display:flex;align-items:center;gap:.45rem;max-width:220px;min-width:0;border:1px solid hsl(var(--line));border-radius:.65rem;padding:.35rem;background:hsl(var(--panel))}
+.copilot-attachment-card img{width:34px;height:34px;object-fit:cover;border-radius:.35rem;flex-shrink:0}
+.copilot-attachment-remove{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;flex-shrink:0;color:hsl(var(--subtle))}
+.copilot-attachment-remove:hover:not(:disabled){background:hsl(var(--ink)/.08)}
+@container copilot-compose (min-width:560px){
+ .copilot-composer-inner .copilot-attachment-trigger{grid-row:2;grid-column:1}
+ .copilot-composer-inner .copilot-attachment-preview{grid-row:1;grid-column:1/-1}
+}
+@media(max-width:420px){.copilot-attachment-trigger{width:29px}.copilot-composer-actions .copilot-tools-button{padding-inline:.35rem}.copilot-attachment-card{max-width:100%}}

@@ -18,6 +18,7 @@ const redact=(value:unknown,max:number)=>typeof value==='string'?value
  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,'[email redacted]')
  .slice(0,max):'';
 export function historyPrompt(input:any){
+ if(input.action==='attachment-analysis')return 'Attachment analysis (original files not saved): '+redact(input.command,1530);
  if(input.action==='preview')return redact(input.command,1600);
  if(input.action==='message-preview')return 'Customer message preview (recipient and message omitted)';
  if(input.action==='business-task')return 'Business task: '+redact(input.input?.task,80);

@@ -14,7 +14,7 @@ export async function POST(req:NextRequest){
  try{input=await req.json()}catch{return failure('Invalid request')}
  if(!/^[0-9a-f-]{36}$/i.test(input.id??''))return failure('Invalid key ID');
  const {data:key,error}=await ctx.database.from('support_ai_api_keys')
-  .select('id,provider,key_ciphertext').eq('id',input.id).eq('business_id',ctx.businessId).maybeSingle();
+  .select('id,provider,key_ciphertext,base_url').eq('id',input.id).eq('business_id',ctx.businessId).maybeSingle();
  if(error)return failure('Unable to load API key',503);
  if(!key)return failure('API key not found',404);
  const cacheKey=ctx.businessId+':'+key.id;
@@ -22,7 +22,7 @@ export async function POST(req:NextRequest){
  if(!input.refresh&&saved&&saved.expires>Date.now())return NextResponse.json(saved.value,{headers:noStore});
  try{
   const apiKey=decryptChannelCredential(key.key_ciphertext,key.id);
-  const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000);
+  const result=await discoverAiModels(key.provider as AiProvider,apiKey,1000,key.base_url??undefined);
   const models=rankCopilotChoices(key.provider as AiProvider,result.models);
   const value={...result,models,recommended:models[0]??''};
   if(cache.size>100)cache.clear();
