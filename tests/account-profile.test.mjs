@@ -28,3 +28,20 @@ test('account exposes separate name and password views and shows name in header'
  assert.match(ui,/saveOwnAccountName/);assert.match(ui,/\/api\/account\/password/);
  assert.match(header,/\{name\}/);
 });
+test('Name opens read-only current name, then Change name opens its own editor; return to name details on save or back',()=>{
+ const ui=read('components/account-settings.tsx');
+ assert.match(ui,/view==='name'&&<section[^>]*aria-label="Current name"/);
+ assert.match(ui,/<p[^>]*>\{name\|\|'Not set'\}<\/p>/);
+ assert.match(ui,/onClick=\{\(\)=>open\('name-edit'\)\}/);
+ assert.match(ui,/view==='name-edit'&&<form/);
+ assert.match(ui,/if\(target==='name-edit'\)setDraft\(name\)/);
+ assert.match(ui,/view==='name-edit'\?'name'/);
+ assert.match(ui,/setDraft\(''\);setView\('name'\);setNotice\('Your name has been updated\.'\)/);
+});
+test('Account home shows sign-in email once in the account card, not a redundant email row',()=>{
+ const ui=read('components/account-settings.tsx');
+ const home=ui.slice(ui.indexOf("{view==='home'&&<>"),ui.indexOf("{view==='name'&&<section"));
+ assert.doesNotMatch(home,/>Sign-in email</);
+ assert.equal((home.match(/\{email\|\|'Email unavailable'\}/g)||[]).length,1);
+ assert.match(home,/aria-label="Personal account"/);
+});
