@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const source=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 test('settings uses a single focused workspace view, with direct device notification controls',()=>{
  const page=source('../app/page.tsx');
- assert.match(page,/<WorkspaceSettings key=\{businessId\+user.id\}/);
+ assert.match(page,/<WorkspaceSettings key=\{businessId\+user.id\+\x27:\x27\+settingsEntry.version\}/);
  assert.doesNotMatch(page,/Workspace settings<\/h4><p/);
  const settings=source('../components/workspace-settings.tsx');
  assert.match(settings,/<InboxPhoneAlerts /);
@@ -46,4 +46,29 @@ test('failed team and courier reads are visible and do not masquerade as empty s
  assert.match(team,/disabled=\{busy\|\|loading\|\|!!loadError\|\|seatsUsed>=5/);
  assert.match(team,/loadError&&<div role="alert"/);
  assert.match(couriers,/!loadError&&<div/);
+});
+
+test('header profile opens the existing personal Account page without signing out',()=>{
+ const page=source('../app/page.tsx'),settings=source('../components/workspace-settings.tsx');
+ const header=page.slice(page.indexOf('<header className="workspace-header'),page.indexOf('</header>',page.indexOf('<header className="workspace-header')));
+ assert.match(header,/<AccountMenu /);
+ assert.match(header,/onOpenProfile=\{\(\)=>navigate\('Settings','account'\)\}/);
+ assert.match(header,/onLogout=\{\(\)=>\{if\(confirmLeave\(\)\)void sb.auth.signOut\(\);\}\}/);
+ assert.doesNotMatch(header,/aria-label="Sign out"/);
+ assert.match(page,/initialSection=\{settingsEntry.section\}/);
+ assert.match(settings,/useState<SettingsSection\|null>\(initialSection\)/);
+});
+test('account menu is initially closed, shows only the current account and keeps Logout a separate action',()=>{
+ const menu=source('../components/account-menu.tsx');
+ assert.match(menu,/useState<[^>]+>\(null\)/);
+ assert.match(menu,/aria-label="Profile menu"/);
+ assert.match(menu,/aria-expanded=\{!!position\}/);
+ assert.match(menu,/position&&createPortal/);
+ assert.match(menu,/Signed in as/);
+ assert.match(menu,/\{email\|\|'Email unavailable'\}/);
+ assert.match(menu,/onClick=\{\(\)=>\{close\(true\);onOpenProfile\(\);\}\}/);
+ assert.match(menu,/onClick=\{\(\)=>\{close\(true\);onLogout\(\);\}\}/);
+ assert.ok(menu.indexOf('>Profile</')<menu.indexOf('>Logout</'));
+ assert.match(menu,/e.key==='Escape'/);
+ assert.match(menu,/pointerdown/);
 });

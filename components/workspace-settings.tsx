@@ -9,12 +9,12 @@ import {TeamInvitations} from '@/components/team-invitations';
 import {CourierConnections} from '@/components/courier-connections';
 
 type SettingsSection='profile'|'account'|'team'|'courier';
-type Props={businessId:string;businessName:string;userId:string;email:string;role:'owner'|'admin'|'agent'};
+type Props={businessId:string;businessName:string;userId:string;email:string;role:'owner'|'admin'|'agent';initialSection?:SettingsSection|null};
 
-export function WorkspaceSettings({businessId,businessName,userId,email,role}:Props){
+export function WorkspaceSettings({businessId,businessName,userId,email,role,initialSection=null}:Props){
  const canManage=role==='owner'||role==='admin';
  const roleLabel=role==='owner'?'Owner':role==='admin'?'Admin':'Support agent';
- const [section,setSection]=useState<SettingsSection|null>(null);
+ const [section,setSection]=useState<SettingsSection|null>(initialSection);
  const backTrigger=useRef<HTMLButtonElement>(null),returnFocus=useRef<SettingsSection|null>(null);
  function openSection(next:SettingsSection){setSection(next);}
  useEffect(()=>{
